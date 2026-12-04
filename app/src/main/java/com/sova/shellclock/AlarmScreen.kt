@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -45,7 +46,7 @@ fun AlarmScreen(scaleMultiplier: Float) {
         alarms = AlarmStorage.loadAlarms(context)
     }
 
-    // Лаунчер для экспорта .sca
+    // Лаунчер для экспорта
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri: Uri? ->
@@ -64,7 +65,7 @@ fun AlarmScreen(scaleMultiplier: Float) {
         }
     }
 
-    // Лаунчер для импорта .sca
+    // Лаунчер для импорта
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -73,7 +74,6 @@ fun AlarmScreen(scaleMultiplier: Float) {
                 val content = context.contentResolver.openInputStream(it)?.bufferedReader()?.use { reader ->
                     reader.readText()
                 } ?: ""
-                // Файл мог быть перенесён на Windows с CRLF — тогда разделители не находятся
                 val normalized = content.replace("\r\n", "\n")
                 if (normalized.startsWith("[SCA]")) {
                     val imported = normalized.lines()
@@ -87,7 +87,6 @@ fun AlarmScreen(scaleMultiplier: Float) {
                                     val hour = timeParts[0].toIntOrNull() ?: return@mapNotNull null
                                     val minute = timeParts[1].toIntOrNull() ?: return@mapNotNull null
                                     val second = timeParts[2].toIntOrNull() ?: return@mapNotNull null
-                                    // Невалидное время давало будильник, который никогда не сработает
                                     if (hour !in 0..23 || minute !in 0..59 || second !in 0..59) return@mapNotNull null
                                     AlarmItem(
                                         id = (0..100000).random(),
@@ -129,61 +128,107 @@ fun AlarmScreen(scaleMultiplier: Float) {
         )
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = tr("Будильник"),
-            fontSize = (28 * scaleMultiplier).sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 24.dp, bottom = 16.dp)
-        )
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // ШАПКА
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = tr("Будильник"),
+                    fontSize = (28 * scaleMultiplier).sp,
+                    fontWeight = FontWeight.Bold
+                )
 
-        if (alarms.isEmpty()) {
-            Text(
-                text = tr("Нет будильников"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = (16 * scaleMultiplier).sp,
-                modifier = Modifier.padding(top = 32.dp)
-            )
-        } else {
-            LazyColumn(modifier = Modifier.weight(1f)) {
-                items(alarms) { alarm ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                // Кнопки импорта/экспорта в верхней панели
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalIconButton(onClick = { exportLauncher.launch("my_alarms.sca") }) {
+                        Icon(Icons.Default.FileUpload, contentDescription = tr("Экспорт"))
+                    }
+                    FilledTonalIconButton(onClick = { importLauncher.launch(arrayOf("text/plain", "*/*")) }) {
+                        Icon(Icons.Default.FileDownload, contentDescription = tr("Импорт"))
+                    }
+                }
+            }
+
+            if (alarms.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tr("Нет будильников"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = (16 * scaleMultiplier).sp
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(alarms, key = { it.id }) { alarm ->
+                        ElevatedCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                         ) {
-                            Text(
-                                text = String.format("%02d:%02d:%02d", alarm.hour, alarm.minute, alarm.second),
-                                fontSize = (32 * scaleMultiplier).sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            Switch(
-                                checked = alarm.isEnabled,
-                                onCheckedChange = { isChecked ->
-                                    alarms = alarms.map {
-                                        if (it.id == alarm.id) it.copy(isEnabled = isChecked) else it
-                                    }
-                                    AlarmStorage.saveAlarms(context, alarms)
-                                    if (isChecked) setSystemAlarm(context, alarmManager, alarm)
-                                    else cancelSystemAlarm(context, alarmManager, alarm)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text(
+                                        text = String.format("%02d:%02d:%02d", alarm.hour, alarm.minute, alarm.second),
+                                        fontSize = (32 * scaleMultiplier).sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (alarm.isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            )
 
-                            IconButton(onClick = {
-                                cancelSystemAlarm(context, alarmManager, alarm)
-                                alarms = alarms.filter { it.id != alarm.id }
-                                AlarmStorage.saveAlarms(context, alarms)
-                            }) {
-                                Icon(Icons.Default.Delete, contentDescription = tr("Удалить"))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Switch(
+                                        checked = alarm.isEnabled,
+                                        onCheckedChange = { isChecked ->
+                                            alarms = alarms.map {
+                                                if (it.id == alarm.id) it.copy(isEnabled = isChecked) else it
+                                            }
+                                            AlarmStorage.saveAlarms(context, alarms)
+                                            if (isChecked) setSystemAlarm(context, alarmManager, alarm)
+                                            else cancelSystemAlarm(context, alarmManager, alarm)
+                                        }
+                                    )
+
+                                    IconButton(
+                                        onClick = {
+                                            cancelSystemAlarm(context, alarmManager, alarm)
+                                            alarms = alarms.filter { it.id != alarm.id }
+                                            AlarmStorage.saveAlarms(context, alarms)
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = tr("Удалить"),
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -191,38 +236,17 @@ fun AlarmScreen(scaleMultiplier: Float) {
             }
         }
 
-        // Кнопка добавления
-        Button(
+        // ПЛАВАЮЩАЯ КНОПКА ДОБАВЛЕНИЯ БУДИЛЬНИКА СНИЗУ МЕЖДУ КНОПКАМИ ИМПОРТА/ЭКСПОРТА
+        ExtendedFloatingActionButton(
             onClick = { showPicker = true },
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(tr("Добавить будильник"), fontSize = (16 * scaleMultiplier).sp)
-        }
-
-        // Экспорт/Импорт
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = { exportLauncher.launch("my_alarms.sca") },
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Экспорт", fontSize = (14 * scaleMultiplier).sp)
-            }
-            OutlinedButton(
-                onClick = { importLauncher.launch(arrayOf("text/plain", "*/*")) },
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Импорт", fontSize = (14 * scaleMultiplier).sp)
-            }
-        }
+            icon = { Icon(Icons.Default.Add, contentDescription = null) },
+            text = { Text(tr("Добавить"), fontSize = (15 * scaleMultiplier).sp, fontWeight = FontWeight.Bold) },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(24.dp),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        )
     }
 }
 
@@ -240,7 +264,6 @@ fun addAlarm(context: Context, hour: Int, minute: Int, second: Int) {
     setSystemAlarm(context, alarmManager, alarm)
 }
 
-// --- Функции для AlarmManager (вынесены, чтобы не дублировать) ---
 fun setSystemAlarm(context: Context, alarmManager: AlarmManager, alarm: AlarmItem) {
     if (!alarm.isEnabled) return
     val calendar = Calendar.getInstance().apply {
@@ -265,7 +288,6 @@ fun cancelSystemAlarm(context: Context, alarmManager: AlarmManager, alarm: Alarm
     alarmManager.cancel(pendingIntent)
 }
 
-// --- Диалог выбора времени ---
 @Composable
 fun AlarmPickerDialog(scaleMultiplier: Float, onDismiss: () -> Unit, onTimeSelected: (Int, Int, Int) -> Unit) {
     var selectedHour by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
@@ -276,14 +298,14 @@ fun AlarmPickerDialog(scaleMultiplier: Float, onDismiss: () -> Unit, onTimeSelec
         title = { Text(tr("Выберите время"), fontSize = (20 * scaleMultiplier).sp) },
         text = { Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Row(modifier = Modifier.height(150.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                AlarmWheelPicker(0..23, selectedHour, { selectedHour = it }, "ЧЧ")
+                AlarmWheelPicker(0..23, selectedHour, { selectedHour = it }, tr("ЧЧ"))
                 Text(":", fontSize = (40 * scaleMultiplier).sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                AlarmWheelPicker(0..59, selectedMinute, { selectedMinute = it }, "ММ")
+                AlarmWheelPicker(0..59, selectedMinute, { selectedMinute = it }, tr("ММ"))
                 Text(":", fontSize = (40 * scaleMultiplier).sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                AlarmWheelPicker(0..59, selectedSecond, { selectedSecond = it }, "СС")
+                AlarmWheelPicker(0..59, selectedSecond, { selectedSecond = it }, tr("СС"))
             }
         } },
-        confirmButton = { TextButton(onClick = { onTimeSelected(selectedHour, selectedMinute, selectedSecond) }) { Text(tr("Готово"), fontSize = (16 * scaleMultiplier).sp) } },
+        confirmButton = { TextButton(onClick = { onTimeSelected(selectedHour, selectedMinute, selectedSecond) }) { Text(tr("Применить"), fontSize = (16 * scaleMultiplier).sp) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Отмена"), fontSize = (16 * scaleMultiplier).sp) } }
     )
 }

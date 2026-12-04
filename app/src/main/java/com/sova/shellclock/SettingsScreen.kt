@@ -4,7 +4,13 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,7 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import com.sova.shellclock.ui.theme.schemeFor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -46,17 +52,17 @@ fun SettingsScreen(
     var showResetAllDialog by remember { mutableStateOf(false) }
     var showImportError by remember { mutableStateOf(false) }
 
-    // Состояние для Snackbar
     var snackbarMessage by remember { mutableStateOf<String?>(null) }
-
     val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
+
+    val devActivatedMessage = tr("Вы стали разработчиком!")
+    val remainingPrefix = tr("Осталось")
+    val remainingSuffix = tr("кликов до режима разработчика")
 
     fun update(transform: (AppSettings) -> AppSettings) {
         onSettingsChange(transform(safe).normalized())
     }
 
-    // Ловим сообщение для Snackbar и показываем его безопасно (БЕЗ tr())
     LaunchedEffect(snackbarMessage) {
         snackbarMessage?.let { msg ->
             snackbarHostState.currentSnackbarData?.dismiss()
@@ -149,9 +155,8 @@ fun SettingsScreen(
                             context.startActivity(intent)
                         },
                         onOpenDeveloperMode = onOpenDeveloperMode,
-                        // Просто передаем русский текст, он покажется в Snackbar как есть
-                        onDeveloperActivated = { snackbarMessage = "Вы стали разработчиком!" },
-                        onCountUpdate = { remaining -> snackbarMessage = "Осталось $remaining кликов до режима разработчика" }
+                        onDeveloperActivated = { snackbarMessage = devActivatedMessage },
+                        onCountUpdate = { remaining -> snackbarMessage = "$remainingPrefix $remaining $remainingSuffix" }
                     )
                 }
             }
@@ -188,6 +193,9 @@ fun SettingsScreen(
 
 @Composable
 private fun AppearanceTab(settings: AppSettings, scale: Float, update: ((AppSettings) -> AppSettings) -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("shellclock_prefs", android.content.Context.MODE_PRIVATE) }
+    var iconStyle by remember { mutableStateOf(AppIconStyle.fromOrdinal(prefs.getInt("app_icon", 0))) }
     var showColorPicker by remember { mutableStateOf(false) }
     var red by remember { mutableFloatStateOf(1f) }
     var green by remember { mutableFloatStateOf(0.5f) }
@@ -196,31 +204,60 @@ private fun AppearanceTab(settings: AppSettings, scale: Float, update: ((AppSett
     SettingsLazyList(scale) {
         item { SectionHeader(tr("Язык интерфейса"), scale) }
         item {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = "auto") } }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(
+                        selected = settings.appLanguage == "auto",
+                        onClick = { update { it.copy(appLanguage = "auto") } }
+                    )
+                    Text(text = tr("Авто (по языку системы)"), fontSize = (15 * scale).sp)
+                }
+                Row(modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = "ru") } }, verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(
                         selected = settings.appLanguage == "ru",
                         onClick = { update { it.copy(appLanguage = "ru") } }
                     )
-                    Text(text = "Русский")
+                    Text(text = "Русский", fontSize = (15 * scale).sp)
                 }
-                Spacer(Modifier.width(20.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = "en") } }, verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(
                         selected = settings.appLanguage == "en",
                         onClick = { update { it.copy(appLanguage = "en") } }
                     )
-                    Text(text = "English")
+                    Text(text = "English", fontSize = (15 * scale).sp)
                 }
+                Row(modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = "tt") } }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(
+                        selected = settings.appLanguage == "tt",
+                        onClick = { update { it.copy(appLanguage = "tt") } }
+                    )
+                    Text(text = "Татарча", fontSize = (15 * scale).sp)
+                }
+                Row(modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = "zh") } }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(
+                        selected = settings.appLanguage == "zh",
+                        onClick = { update { it.copy(appLanguage = "zh") } }
+                    )
+                    Text(text = "中文 (简体)", fontSize = (15 * scale).sp)
+                }
+            }
+        }
+
+        item { SectionHeader(tr("Иконка приложения"), scale) }
+        items(AppIconStyle.entries.toList()) { style ->
+            RadioRow(iconStyle == style, tr(style.label), scale, preview = { AppIconPreview(style) }) {
+                iconStyle = style
+                prefs.edit().putInt("app_icon", style.ordinal).apply()
+                AppIconStyle.apply(context, style)
             }
         }
 
         item { SectionHeader(tr("Тема оформления"), scale) }
         items(ThemeStyle.entries.toList()) { style ->
-            RadioRow(settings.themeStyle == style, tr(style.label), scale) { update { it.copy(themeStyle = style) } }
+            RadioRow(settings.themeStyle == style, tr(style.label), scale, preview = { ThemePreview(style) }) { update { it.copy(themeStyle = style) } }
         }
 
         item { SectionHeader(tr("Свой цвет акцента (RGB)"), scale) }
@@ -293,7 +330,7 @@ private fun TimeTab(settings: AppSettings, scale: Float, update: ((AppSettings) 
         }
 
         item { SectionHeader(tr("Элементы"), scale) }
-        item { SwitchRow(tr("Секунды"), tr("Показывать секунды"), settings.showSeconds, scale) { v -> update { it.copy(showSeconds = v) } } }
+        item { SwitchRow(tr("Показывать секунды"), tr("Показывать секунды"), settings.showSeconds, scale) { v -> update { it.copy(showSeconds = v) } } }
         item { SwitchRow(tr("Дата под часами"), tr("Показывать дату"), settings.showDateUnderClock, scale) { v -> update { it.copy(showDateUnderClock = v) } } }
         item { SwitchRow(tr("Часовой пояс"), tr("Показывать название"), settings.showTimezoneName, scale) { v -> update { it.copy(showTimezoneName = v) } } }
     }
@@ -308,9 +345,9 @@ private fun CitiesTab(settings: AppSettings, scale: Float, onUpdate: ((AppSettin
         }
 
         item { SectionHeader(tr("Отображение"), scale) }
-        item { SwitchRow(tr("Скрывать пустые регионы"), tr("Не показывать вкладки"), settings.hideEmptyRegions, scale) { v -> onUpdate { it.copy(hideEmptyRegions = v) } } }
+        item { SwitchRow(tr("Скрывать пустые регионы"), tr("Отображение"), settings.hideEmptyRegions, scale) { v -> onUpdate { it.copy(hideEmptyRegions = v) } } }
 
-        item { SectionHeader(tr("Сброс"), scale) }
+        item { SectionHeader(tr("Сброс настроек"), scale) }
         item {
             Button(
                 onClick = onResetAll,
@@ -352,7 +389,7 @@ private fun DataTab(
     }
 
     SettingsLazyList(scale) {
-        item { SectionHeader(tr("Резервная копия (.scs)"), scale) }
+        item { SectionHeader(tr("Резервная копия"), scale) }
         item {
             Text(text = tr("Сохраните настройки в один файл."), fontSize = (12 * scale).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
@@ -418,11 +455,31 @@ private fun SectionHeader(title: String, scale: Float) {
 }
 
 @Composable
-private fun RadioRow(selected: Boolean, label: String, scale: Float, onClick: () -> Unit) {
+private fun RadioRow(selected: Boolean, label: String, scale: Float, preview: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = selected, onClick = onClick)
-        Text(text = label, fontSize = (15 * scale).sp)
+        Text(text = label, fontSize = (15 * scale).sp, modifier = Modifier.weight(1f))
+        preview?.invoke()
     }
+}
+
+@Composable
+private fun ThemePreview(style: ThemeStyle) {
+    val scheme = remember(style) { schemeFor(style) }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = 8.dp)) {
+        listOf(scheme.background, scheme.primary, scheme.secondary, scheme.tertiary).forEach { color ->
+            Box(modifier = Modifier.size(18.dp).background(color, CircleShape))
+        }
+    }
+}
+
+@Composable
+private fun AppIconPreview(style: AppIconStyle) {
+    Image(
+        painter = painterResource(style.drawableRes),
+        contentDescription = null,
+        modifier = Modifier.padding(start = 8.dp).size(36.dp).clip(CircleShape)
+    )
 }
 
 @Composable
@@ -444,7 +501,7 @@ private fun TimePreviewCard(settings: AppSettings, scale: Float) {
     } else {
         if (settings.showSeconds) "hh:mm:ss a" else "hh:mm a"
     }
-    val locale = if (settings.timeFormat == 12) Locale.US else Locale.forLanguageTag("ru")
+    val locale = if (settings.timeFormat == 12) Locale.US else Locale.getDefault()
     val timeText = remember(timePattern, locale) { SimpleDateFormat(timePattern, locale).format(now) }
 
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {

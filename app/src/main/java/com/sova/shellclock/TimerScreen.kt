@@ -13,6 +13,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,7 +45,6 @@ fun TimerScreen() {
 
     val context = LocalContext.current
 
-    // Запрос разрешения на уведомления для Android 13+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
@@ -52,8 +59,6 @@ fun TimerScreen() {
 
     val totalTime = (hours * 3600 + minutes * 60 + seconds).toLong()
 
-    // Монотонные часы окончания: тикать от них — единственный способ не накапливать отставание,
-    // потому что LaunchedEffect/Compose притормаживают в фоне
     var deadline by remember { mutableLongStateOf(0L) }
     var remainingSeconds by remember { mutableIntStateOf(-1) }
 
@@ -69,7 +74,6 @@ fun TimerScreen() {
         isRunning = false
     }
 
-    // Пока таймер идёт, экран показывает реальный остаток, а не исходную установку
     val shownHours = if (remainingSeconds >= 0) remainingSeconds / 3600 else hours
     val shownMinutes = if (remainingSeconds >= 0) (remainingSeconds % 3600) / 60 else minutes
     val shownSeconds = if (remainingSeconds >= 0) remainingSeconds % 60 else seconds
@@ -85,61 +89,151 @@ fun TimerScreen() {
         context.stopService(Intent(context, TimerForeground::class.java))
     }
 
+    val scrollState = rememberScrollState()
+
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(scrollState),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Text("Таймер", fontSize = 24.sp, modifier = Modifier.padding(bottom = 32.dp))
+        Text(
+            text = tr("Таймер"),
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)
+        )
 
-        Row(
-            modifier = Modifier.height(150.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+        // КАРТОЧКА ВЫБОРА ИЛИ ОТОБРАЖЕНИЯ ВРЕМЕНИ
+        ElevatedCard(
+            shape = RoundedCornerShape(28.dp),
+            colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp)
         ) {
-            WheelPicker(0..23, shownHours, { hours = it }, "ЧЧ", !isRunning)
-            Text(":", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            WheelPicker(0..59, shownMinutes, { minutes = it }, "ММ", !isRunning)
-            Text(":", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            WheelPicker(0..59, shownSeconds, { seconds = it }, "СС", !isRunning)
-        }
-
-        Row(modifier = Modifier.padding(top = 32.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Button(onClick = {
-                if (!isRunning) {
-                    if (totalTime <= 0) return@Button
-                    remainingSeconds = totalTime.toInt()
-                    deadline = SystemClock.elapsedRealtime() + totalTime * 1000L
-                    startTimerService()
-                    isRunning = true
-                } else {
-                    isRunning = false
-                    remainingSeconds = -1
-                    stopTimerService()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier.height(150.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    WheelPicker(0..23, shownHours, { hours = it }, tr("ЧЧ"), !isRunning)
+                    Text(":", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    WheelPicker(0..59, shownMinutes, { minutes = it }, tr("ММ"), !isRunning)
+                    Text(":", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    WheelPicker(0..59, shownSeconds, { seconds = it }, tr("СС"), !isRunning)
                 }
-            }) {
-                Text(if (isRunning) "Пауза" else "Старт")
-            }
-            Button(onClick = {
-                isRunning = false
-                remainingSeconds = -1
-                stopTimerService()
-                hours = 0; minutes = 1; seconds = 0
-            }) {
-                Text("Сбросить")
             }
         }
 
-        FlowRow(modifier = Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { if (minutes < 59) minutes += 1 }, enabled = !isRunning) { Text("+1 м") }
-            // Без заимствования из часов минуты уходили в отрицательные
-            Button(onClick = {
-                if (minutes > 0) minutes -= 1 else if (hours > 0) { hours--; minutes += 59 }
-            }, enabled = !isRunning) { Text("-1 м") }
-            Button(onClick = { if (seconds <= 30) seconds += 30 else { minutes++; seconds -= 30 } }, enabled = !isRunning) { Text("+30 с") }
-            Button(onClick = { if (seconds >= 30) seconds -= 30 else if (minutes > 0) { minutes--; seconds += 30 } }, enabled = !isRunning) { Text("-30 с") }
-            Button(onClick = { if (minutes <= 54) minutes += 5 else { hours++; minutes -= 55 } }, enabled = !isRunning) { Text("+5 м") }
-            Button(onClick = { if (minutes >= 5) minutes -= 5 else if (hours > 0) { hours--; minutes += 55 } }, enabled = !isRunning) { Text("-5 м") }
+        // БЫСТРЫЕ КНОПКИ (+1м, -1м, +30с, -30с, +5м, -5м) В СТИЛЕ ЧИПОВ (UI Redesign)
+        FlowRow(
+            modifier = Modifier
+                .padding(vertical = 12.dp)
+                .fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AssistChip(
+                onClick = { if (minutes < 59) minutes += 1 },
+                enabled = !isRunning,
+                label = { Text("+1 м", fontWeight = FontWeight.Bold) }
+            )
+            AssistChip(
+                onClick = {
+                    if (minutes > 0) minutes -= 1 else if (hours > 0) { hours--; minutes += 59 }
+                },
+                enabled = !isRunning,
+                label = { Text("-1 м", fontWeight = FontWeight.Bold) }
+            )
+            AssistChip(
+                onClick = { if (seconds <= 30) seconds += 30 else { minutes++; seconds -= 30 } },
+                enabled = !isRunning,
+                label = { Text("+30 с", fontWeight = FontWeight.Bold) }
+            )
+            AssistChip(
+                onClick = { if (seconds >= 30) seconds -= 30 else if (minutes > 0) { minutes--; seconds += 30 } },
+                enabled = !isRunning,
+                label = { Text("-30 с", fontWeight = FontWeight.Bold) }
+            )
+            AssistChip(
+                onClick = { if (minutes <= 54) minutes += 5 else { hours++; minutes -= 55 } },
+                enabled = !isRunning,
+                label = { Text("+5 м", fontWeight = FontWeight.Bold) }
+            )
+            AssistChip(
+                onClick = { if (minutes >= 5) minutes -= 5 else if (hours > 0) { hours--; minutes += 55 } },
+                enabled = !isRunning,
+                label = { Text("-5 м", fontWeight = FontWeight.Bold) }
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // ПЛАВАЮЩИЙ СЕГМЕНТИРОВАННЫЙ ДОК КНОПОК СТАРТ / ПАУЗА / СБРОС (UI Redesign)
+        Surface(
+            shape = RoundedCornerShape(32.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Кнопка Сбросить
+                FilledIconButton(
+                    onClick = {
+                        isRunning = false
+                        remainingSeconds = -1
+                        stopTimerService()
+                        hours = 0; minutes = 1; seconds = 0
+                    },
+                    modifier = Modifier.size(52.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = tr("Сбросить"),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                // Кнопка Старт / Пауза
+                FloatingActionButton(
+                    onClick = {
+                        if (!isRunning) {
+                            if (totalTime <= 0) return@FloatingActionButton
+                            remainingSeconds = totalTime.toInt()
+                            deadline = SystemClock.elapsedRealtime() + totalTime * 1000L
+                            startTimerService()
+                            isRunning = true
+                        } else {
+                            isRunning = false
+                            remainingSeconds = -1
+                            stopTimerService()
+                        }
+                    },
+                    shape = CircleShape,
+                    containerColor = if (isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    contentColor = if (isRunning) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isRunning) tr("Пауза") else tr("Старт"),
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
         }
     }
 }

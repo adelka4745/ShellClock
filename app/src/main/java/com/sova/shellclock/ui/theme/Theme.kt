@@ -1,11 +1,13 @@
 package com.sova.shellclock.ui.theme
 
 import android.app.Activity
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -17,6 +19,8 @@ private val DarkColorScheme = darkColorScheme(
     background = Color(0xFF141218), surface = Color(0xFF141218),
     onBackground = Color(0xFFE6E0E9), onSurface = Color(0xFFE6E0E9)
 )
+
+private fun isLightScheme(scheme: ColorScheme) = scheme.background.luminance() > 0.5f
 
 private val LightColorScheme = lightColorScheme(
     primary = Color(0xFF1565C0), secondary = Color(0xFF1976D2), tertiary = Color(0xFF00838F),
@@ -31,7 +35,9 @@ private fun themeScheme(themeStyle: ThemeStyle, context: android.content.Context
     ThemeStyle.LIGHT, ThemeStyle.MATERIAL_LIGHT -> LightColorScheme.copy(primary = Color(0xFF1565C0), secondary = Color(0xFF1976D2), tertiary = Color(0xFF00838F))
     ThemeStyle.OLED_BLACK -> DarkColorScheme.copy(background = Color.Black, surface = Color.Black, surfaceVariant = Color.Black, onBackground = Color.White, onSurface = Color.White)
     ThemeStyle.AUTO -> if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        // Динамическая схема может оказаться светлой — подгоняем поверхность под выбранный вид
+        val scheme = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        if (dark == isLightScheme(scheme)) scheme else LightColorScheme.copy(primary = scheme.primary, secondary = scheme.secondary, tertiary = scheme.tertiary)
     } else if (dark) {
         DarkColorScheme.copy(primary = Color(0xFF90CAF9), secondary = Color(0xFF64B5F6), tertiary = Color(0xFF4DD0E1))
     } else {
@@ -46,6 +52,7 @@ private fun themeScheme(themeStyle: ThemeStyle, context: android.content.Context
     ThemeStyle.SEA_WAVE -> DarkColorScheme.copy(primary = Color(0xFF4DD0E1), secondary = Color(0xFF80DEEA), background = Color(0xFF001F24), surface = Color(0xFF00363D), surfaceVariant = Color(0xFF004F58), onPrimary = Color.Black, onBackground = Color.White, onSurface = Color.White)
     ThemeStyle.RETRO -> DarkColorScheme.copy(primary = Color(0xFFFFD54F), secondary = Color(0xFFFF8A80), background = Color(0xFF1A1010), surface = Color(0xFF2D1C1C), surfaceVariant = Color(0xFF4A2E2E), onPrimary = Color.Black, onBackground = Color.White, onSurface = Color.White)
     ThemeStyle.COSMOS -> DarkColorScheme.copy(primary = Color(0xFFB388FF), secondary = Color(0xFF82B1FF), background = Color(0xFF000000), surface = Color(0xFF1A0B2E), surfaceVariant = Color(0xFF2D1B4E), onPrimary = Color.Black, onBackground = Color.White, onSurface = Color.White)
+    ThemeStyle.NEW_YEAR -> DarkColorScheme.copy(primary = Color(0xFFFFD54F), secondary = Color(0xFFE53935), tertiary = Color(0xFF66BB6A), background = Color(0xFF1A0A0C), surface = Color(0xFF2B0F13), surfaceVariant = Color(0xFF4A1A20), onPrimary = Color(0xFF2B0F13), onBackground = Color(0xFFFFF3E0), onSurface = Color(0xFFFFF3E0))
     ThemeStyle.CLASSIC_DARK -> DarkColorScheme
 }
 
@@ -66,10 +73,28 @@ fun ShellClockTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
+            val lightBars = isLightScheme(colorScheme)
             window.statusBarColor = colorScheme.background.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+            window.navigationBarColor = colorScheme.background.toArgb()
+            window.setBackgroundDrawable(ColorDrawable(colorScheme.background.toArgb()))
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightNavigationBars = lightBars
+            }
         }
     }
 
-    MaterialTheme(colorScheme = colorScheme, content = content)
+    // Тёмные схемы не должны светиться светлыми контейнерами поверхностей (белые пятна на карточках и диалогах)
+    val surfaces = if (isLightScheme(colorScheme)) colorScheme else colorScheme.copy(
+        surfaceContainerLowest = colorScheme.surface,
+        surfaceContainerLow = colorScheme.surface,
+        surfaceContainer = colorScheme.surface,
+        surfaceContainerHigh = colorScheme.surfaceVariant,
+        surfaceContainerHighest = colorScheme.surfaceVariant,
+        inverseSurface = colorScheme.onBackground,
+        inverseOnSurface = colorScheme.background,
+        inversePrimary = colorScheme.background
+    )
+
+    MaterialTheme(colorScheme = surfaces, content = content)
 }

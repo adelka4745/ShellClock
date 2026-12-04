@@ -1,6 +1,5 @@
 package com.sova.shellclock
 
-
 import android.R
 import android.app.Notification
 import android.app.NotificationChannel
@@ -39,6 +38,15 @@ class AlarmService : Service() {
             manager.createNotificationChannel(channel)
         }
 
+        // Полноэкранный Intent при звонке будильника
+        val fullAlarmIntent = Intent(this, FullAlarmActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val fullAlarmPendingIntent = PendingIntent.getActivity(
+            this, 0, fullAlarmIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val openIntent = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -57,13 +65,18 @@ class AlarmService : Service() {
             .setSmallIcon(R.drawable.ic_lock_idle_alarm)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setFullScreenIntent(openIntent, true)
+            .setFullScreenIntent(fullAlarmPendingIntent, true)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .addAction(R.drawable.ic_menu_close_clear_cancel, "Отключить", stopPendingIntent)
             .build()
 
         startForeground(1001, notification)
+
+        // Запуск полноэкранной Activity
+        try {
+            startActivity(fullAlarmIntent)
+        } catch (e: Exception) { }
 
         val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -82,9 +95,7 @@ class AlarmService : Service() {
                 }
             }
             ringtone?.play()
-        } catch (e: Exception) {
-            // Fallback if sound device issue occurs
-        }
+        } catch (e: Exception) { }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

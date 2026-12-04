@@ -1,17 +1,19 @@
 package com.sova.shellclock
 
 import android.media.RingtoneManager
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,6 +32,11 @@ fun DeveloperModeScreen(
     var showBorders by remember { mutableStateOf(false) }
     var logClicks by remember { mutableStateOf(false) }
 
+    val resetAllText = tr("Все настройки сброшены!")
+    val devModeDisabledText = tr("Режим разработчика выключен")
+    val testSoundStartedText = tr("Тест звука запущен")
+    val playingSystemAlarmText = tr("Играет системный будильник")
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -43,10 +50,10 @@ fun DeveloperModeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Назад")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Назад"))
                 }
                 Text(
-                    text = "Для разработчика",
+                    text = tr("Для разработчика"),
                     fontSize = (28 * scale).sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -59,13 +66,14 @@ fun DeveloperModeScreen(
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
                     ) {
                         Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
-                                "Внимание! Эти настройки предназначены только для отладки. Будьте осторожны.",
+                                tr("Внимание! Эти настройки предназначены только для отладки. Будьте осторожны."),
                                 fontSize = (14 * scale).sp,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -73,17 +81,17 @@ fun DeveloperModeScreen(
                     }
                 }
 
-                item { SectionHeader("Диагностика", scale) }
-                item { InfoRow("Версия ОС", android.os.Build.VERSION.RELEASE, scale) }
-                item { InfoRow("Модель устройства", android.os.Build.MODEL, scale) }
-                item { InfoRow("Плотность экрана", "${context.resources.displayMetrics.density} dpi", scale) }
-                item { InfoRow("Версия приложения", BuildConfig.VERSION_NAME, scale) }
+                item { SectionHeader(tr("Диагностика"), scale) }
+                item { InfoRow(tr("Версия ОС"), Build.VERSION.RELEASE, scale) }
+                item { InfoRow(tr("Модель устройства"), Build.MODEL, scale) }
+                item { InfoRow(tr("Плотность экрана"), "${context.resources.displayMetrics.density} dpi", scale) }
+                item { InfoRow(tr("Версия приложения"), BuildConfig.VERSION_NAME, scale) }
 
-                item { SectionHeader("Тесты и отладка", scale) }
+                item { SectionHeader(tr("Тесты и отладка"), scale) }
                 item {
                     SettingsSwitchRow(
-                        title = "Показывать границы (Border)",
-                        subtitle = "Включает отрисовку красной рамки вокруг экрана",
+                        title = tr("Показывать границы (Border)"),
+                        subtitle = tr("Включает отрисовку красной рамки вокруг экрана"),
                         checked = showBorders,
                         scale = scale,
                         onCheckedChange = { showBorders = it }
@@ -91,8 +99,8 @@ fun DeveloperModeScreen(
                 }
                 item {
                     SettingsSwitchRow(
-                        title = "Логировать нажатия",
-                        subtitle = "Показывает Toast при нажатии на кнопки",
+                        title = tr("Логировать нажатия"),
+                        subtitle = tr("Показывает Toast при нажатии на кнопки"),
                         checked = logClicks,
                         scale = scale,
                         onCheckedChange = { logClicks = it }
@@ -101,46 +109,49 @@ fun DeveloperModeScreen(
                 item {
                     Button(
                         onClick = {
-                            if (logClicks) Toast.makeText(context, "Тест звука запущен", Toast.LENGTH_SHORT).show()
+                            if (logClicks) Toast.makeText(context, testSoundStartedText, Toast.LENGTH_SHORT).show()
                             val notification = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                             val ringtone = RingtoneManager.getRingtone(context, notification)
                             ringtone.play()
-                            Toast.makeText(context, "Играет системный будильник", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, playingSystemAlarmText, Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Тест звука будильника", fontSize = (15 * scale).sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Text(tr("Тест звука будильника"), fontSize = (15 * scale).sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
                     }
                 }
 
-                item { SectionHeader("Опасная зона", scale) }
+                item { SectionHeader(tr("Опасная зона"), scale) }
                 item {
                     Button(
                         onClick = {
                             onSettingsChange(AppSettings.DEFAULT)
-                            Toast.makeText(context, "Все настройки сброшены!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, resetAllText, Toast.LENGTH_SHORT).show()
                             onBack()
                         },
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                     ) {
-                        Text("Сбросить ВСЁ и выйти", color = MaterialTheme.colorScheme.onError)
+                        Text(tr("Сбросить ВСЁ и выйти"), color = MaterialTheme.colorScheme.onError)
                     }
                 }
                 item {
                     Button(
                         onClick = {
                             onSettingsChange(settings.copy(isDeveloperMode = false))
-                            Toast.makeText(context, "Режим разработчика выключен", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, devModeDisabledText, Toast.LENGTH_SHORT).show()
                             onBack()
                         },
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                     ) {
-                        Text("Выключить режим разработчика", color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(tr("Выключить режим разработчика"), color = MaterialTheme.colorScheme.onErrorContainer)
                     }
                 }
             }

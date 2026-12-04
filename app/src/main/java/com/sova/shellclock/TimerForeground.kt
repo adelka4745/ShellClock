@@ -28,31 +28,38 @@ class TimerForeground : Service() {
     private var timerJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
+    companion object {
+        const val ACTION_STOP_TIMER = "com.sova.shellclock.ACTION_STOP_TIMER"
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
 
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(
             PowerManager.PARTIAL_WAKE_LOCK,
             "ShellClock::TimerWakeLock"
         )
         wakeLock?.apply {
-            // setReferenceCounted(false): onDestroy освобождает ровно один раз, иначе строка «release without a matched acquire»
             setReferenceCounted(false)
             acquire(10 * 60 * 1000L)
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP_TIMER) {
+            timerJob?.cancel()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         val timeLeft = intent?.getIntExtra("TIME_LEFT", 0) ?: 0
-        // Считаем по монотонным часам, а не по числу тиков: delay(1000) во сне и при Doze копится отставанием,
-        // и отсчёт «уезжает» относительно реального времени
         val deadline = SystemClock.elapsedRealtime() + timeLeft * 1000L
 
-        // Таймер дольше 10 минут: без перезахвата WakeLock истекал и устройство засыпало
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock?.acquire((timeLeft + 60) * 1000L)
 
@@ -72,7 +79,6 @@ class TimerForeground : Service() {
                     NotificationManagerCompat.from(this@TimerForeground)
                         .notify(NOTIFICATION_ID, buildProgressNotification(formatTime(seconds), pendingIntent))
                 }
-                // Спим до смены секунды, но не дольше — чтобы пережить задержки планировщика и не отставать
                 delay(minOf(leftMillis, 1000L))
             }
 
@@ -98,10 +104,9 @@ class TimerForeground : Service() {
     }
 
     private fun notifyFinished() {
-        // Отдельное уведомление поверх прогресса: оно должно остаться в шторке и разбудить звуком
         val notification = NotificationCompat.Builder(this, DONE_CHANNEL_ID)
-            .setContentTitle("ShellClock")
-            .setContentText("Таймер завершён")
+            .setContentTitle("ShellClock Таймер")
+            .setContentText("⏱ Время вышло! Таймер завершён")
             .setSmallIcon(R.drawable.ic_launcher_s)
             .setContentIntent(openAppIntent())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -110,9 +115,7 @@ class TimerForeground : Service() {
             .build()
         try {
             NotificationManagerCompat.from(this).notify(DONE_NOTIFICATION_ID, notification)
-        } catch (e: SecurityException) {
-            // POST_NOTIFICATIONS не выдан — звук всё равно был
-        }
+        } catch (e: SecurityException) { }
     }
 
     private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
@@ -133,18 +136,27 @@ class TimerForeground : Service() {
     }
 
     private fun buildProgressNotification(text: String, pendingIntent: PendingIntent): Notification {
+        val stopIntent = Intent(this, TimerForeground::class.java).apply {
+            action = ACTION_STOP_TIMER
+        }
+        val stopPendingIntent = PendingIntent.getService(
+            this, 0, stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("ShellClock")
+            .setContentTitle("⏱ Таймер ShellClock")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_launcher_s)
             .setContentIntent(pendingIntent)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Остановитb", stopPendingIntent)
             .build()
     }
 
     private fun createNotificationChannels() {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val progressChannel = NotificationChannel(
                 CHANNEL_ID,

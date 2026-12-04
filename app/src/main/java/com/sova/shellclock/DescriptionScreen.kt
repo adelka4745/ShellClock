@@ -10,8 +10,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -39,7 +40,7 @@ data class GitHubRelease(
 @Composable
 fun DescriptionScreen(
     sizeMultiplier: Float,
-    onBack: () -> Unit // <-- Кнопка назад
+    onBack: () -> Unit
 ) {
     val context = LocalContext.current
     var releases by remember { mutableStateOf<List<GitHubRelease>>(emptyList()) }
@@ -47,17 +48,14 @@ fun DescriptionScreen(
     var error by remember { mutableStateOf<String?>(null) }
     val repoUrl = "https://github.com/adelka4745/ShellClock"
 
-    // Состояние для встроенного браузера
     var showEmbeddedBrowser by remember { mutableStateOf(false) }
     var embeddedUrl by remember { mutableStateOf("") }
 
-    // --- ЛОГИКА ПАСХАЛКИ ---
     var clickCount by remember { mutableIntStateOf(0) }
     var lastClickTime by remember { mutableLongStateOf(0L) }
 
     fun handleEasterEggClick() {
         val currentTime = System.currentTimeMillis()
-        // Если между кликами прошло больше 1.5 секунд, сбрасываем счетчик
         if (currentTime - lastClickTime > 1500) {
             clickCount = 0
         }
@@ -65,15 +63,12 @@ fun DescriptionScreen(
         lastClickTime = currentTime
 
         if (clickCount == 7) {
-            // БАМ! Пасхалка сработала — открываем Google
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com"))
             context.startActivity(intent)
-            clickCount = 0 // Сбрасываем
+            clickCount = 0
         }
     }
-    // ------------------------
 
-    // Если открыт встроенный браузер, показываем его
     if (showEmbeddedBrowser) {
         EmbeddedWebView(
             url = embeddedUrl,
@@ -82,7 +77,6 @@ fun DescriptionScreen(
         return
     }
 
-    // Загрузка релизов
     suspend fun fetchReleases() {
         try {
             withContext(Dispatchers.IO) {
@@ -138,10 +132,9 @@ fun DescriptionScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            // --- ЗАГОЛОВОК С КНОПКОЙ НАЗАД И ПАСХАЛКОЙ ---
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Назад")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Назад"))
                 }
                 Text(
                     text = "ShellClock",
@@ -154,22 +147,24 @@ fun DescriptionScreen(
         }
         item {
             Text(
-                text = "Программа для просмотра времени",
+                text = tr("Программа для просмотра времени"),
                 fontSize = (18 * sizeMultiplier).sp,
                 color = MaterialTheme.colorScheme.onBackground
             )
         }
         item {
-            Text("Часы — часы из вашего часового пояса", fontSize = (16 * sizeMultiplier).sp)
-        }
-        item {
-            Text("Мир — часы из других часовых поясов", fontSize = (16 * sizeMultiplier).sp)
-        }
-        item {
-            Text("Секундомер — засечь время, например, скорость бега", fontSize = (16 * sizeMultiplier).sp)
-        }
-        item {
-            Text("Таймер — идеально на ночь. Имеет звуки будильника системы.", fontSize = (16 * sizeMultiplier).sp)
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("Часы — часы из вашего часового пояса"), fontSize = (15 * sizeMultiplier).sp)
+                    Text(tr("Мир — часы из других часовых поясов"), fontSize = (15 * sizeMultiplier).sp)
+                    Text(tr("Секундомер — засечь время, например, скорость бега"), fontSize = (15 * sizeMultiplier).sp)
+                    Text(tr("Таймер — идеально на ночь. Имеет звуки будильника системы."), fontSize = (15 * sizeMultiplier).sp)
+                }
+            }
         }
 
         item { HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp)) }
@@ -181,13 +176,13 @@ fun DescriptionScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Версии приложения",
+                    text = tr("Версии приложения"),
                     fontSize = (20 * sizeMultiplier).sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 IconButton(onClick = { isLoading = true; error = null }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Обновить", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Default.Refresh, contentDescription = tr("Обновить"), tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -206,26 +201,25 @@ fun DescriptionScreen(
             }
         }
 
-        // Карточки версий (открывают встроенный браузер)
         items(releases) { release ->
             Card(
                 modifier = Modifier.fillMaxWidth().clickable {
                     embeddedUrl = release.htmlUrl
                     showEmbeddedBrowser = true
                 },
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(release.name, fontSize = (16 * sizeMultiplier).sp, fontWeight = FontWeight.Medium)
-                        Text("Опубликовано: ${release.publishedAt}", fontSize = (12 * sizeMultiplier).sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+                        Text(tr("Опубликовано:") + " ${release.publishedAt}", fontSize = (12 * sizeMultiplier).sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
                     }
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = "Открыть", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Default.OpenInBrowser, contentDescription = tr("Просмотр релиза"), tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }
 
-        // Кнопка (открывает дефолтный браузер)
         item {
             Spacer(modifier = Modifier.height(16.dp))
             Button(
@@ -234,11 +228,12 @@ fun DescriptionScreen(
                     context.startActivity(intent)
                 },
                 modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             ) {
                 Icon(Icons.Default.OpenInBrowser, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Перейти на GitHub", fontSize = (16 * sizeMultiplier).sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(tr("Перейти на GitHub"), fontSize = (16 * sizeMultiplier).sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
         }
     }
@@ -257,9 +252,9 @@ fun EmbeddedWebView(url: String, onClose: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Назад")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Назад"))
             }
-            Text("Просмотр релиза", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Просмотр релиза"), fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
 
         AndroidView(

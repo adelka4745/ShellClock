@@ -1,11 +1,18 @@
 package com.sova.shellclock
 
+import android.Manifest
+import android.R
 import android.app.AlarmManager
 import android.app.Activity
-import android.app.PendingIntent
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -23,15 +30,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.sova.shellclock.ui.theme.ShellClockTheme
 import com.sova.shellclock.ui.theme.schemeFor
-import com.sova.shellclock.citiesList
 import kotlinx.coroutines.delay
-import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 enum class Screen(val label: String, val icon: ImageVector) {
     Clock("Часы", Icons.Filled.Home),
@@ -44,7 +53,7 @@ enum class Screen(val label: String, val icon: ImageVector) {
 class MainActivity : ComponentActivity() {
 
     override fun attachBaseContext(newBase: Context) {
-        val prefs = newBase.getSharedPreferences("shellclock_prefs", Context.MODE_PRIVATE)
+        val prefs = newBase.getSharedPreferences("shellclock_prefs", MODE_PRIVATE)
         val lang = prefs.getString("app_language", "ru") ?: "ru"
         val locale = Locale.forLanguageTag(lang)
         Locale.setDefault(locale)
@@ -56,7 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val sharedPreferences = getSharedPreferences("shellclock_prefs", Context.MODE_PRIVATE)
+        val sharedPreferences = getSharedPreferences("shellclock_prefs", MODE_PRIVATE)
 
         setContent {
             var appSettings by remember { mutableStateOf(loadSettings(sharedPreferences)) }
@@ -64,7 +73,7 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(Screen.entries.getOrElse(sharedPreferences.getInt("current_screen", 0)) { Screen.Clock })
             }
             val context = LocalContext.current
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val alarmManager = context.getSystemService(ALARM_SERVICE) as AlarmManager
 
             // Состояния навигации
             var showSettings by remember { mutableStateOf(false) }
@@ -72,6 +81,7 @@ class MainActivity : ComponentActivity() {
             var showDeveloperMode by remember { mutableStateOf(false) }
             var showHelp by remember { mutableStateOf(false) }
             var showUtils by remember { mutableStateOf(false) }
+            var showDeskClock by remember { mutableStateOf(false) }
 
             fun updateSettings(newSettings: AppSettings) {
                 if (newSettings.appLanguage != appSettings.appLanguage) {
@@ -86,26 +96,27 @@ class MainActivity : ComponentActivity() {
 
             // Уведомления о батарее
             LaunchedEffect(Unit) {
-                val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+                val batteryManager = context.getSystemService(BATTERY_SERVICE) as BatteryManager
                 var lastNotifiedLevel = -1
                 while (true) {
-                    val level = batteryManager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    val level = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                     val isCharging = batteryManager.isCharging
                     if ((level == 15 && !isCharging && lastNotifiedLevel != 15) ||
                         (level == 100 && isCharging && lastNotifiedLevel != 100)) {
-                        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                        val notificationManager = context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                         val channelId = "battery_channel"
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            val channel = android.app.NotificationChannel(channelId, "Battery", android.app.NotificationManager.IMPORTANCE_DEFAULT)
+                            val channel =
+                                NotificationChannel(channelId, "Battery", NotificationManager.IMPORTANCE_DEFAULT)
                             notificationManager.createNotificationChannel(channel)
                         }
                         val title = if (level == 100) "Battery Charged" else "Low Battery"
                         val text = if (level == 100) "Battery level reached 100%" else "Battery level dropped to 15%"
-                        val notification = androidx.core.app.NotificationCompat.Builder(context, channelId)
+                        val notification = NotificationCompat.Builder(context, channelId)
                             .setContentTitle(title).setContentText(text)
-                            .setSmallIcon(android.R.drawable.ic_dialog_info)
-                            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT).build()
-                        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            .setSmallIcon(R.drawable.ic_dialog_info)
+                            .setPriority(NotificationCompat.PRIORITY_DEFAULT).build()
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
                             notificationManager.notify(1, notification)
                         }
                         lastNotifiedLevel = level
@@ -116,13 +127,13 @@ class MainActivity : ComponentActivity() {
 
             val customScheme = appSettings.customColor?.let { colorInt ->
                 val c = Color(colorInt)
-                // База — схема выбранной темы, а не MaterialTheme: внутри setContent MaterialTheme ещё не применён
                 val baseScheme = schemeFor(appSettings.themeStyle)
                 baseScheme.copy(primary = c, secondary = c.copy(alpha = 0.7f), tertiary = c.copy(alpha = 0.5f))
             }
 
             ShellClockTheme(themeStyle = appSettings.themeStyle, customColorScheme = customScheme) {
                 val currentOverlay = when {
+                    showDeskClock -> "desk"
                     showDeveloperMode -> "dev"
                     showSettings -> "settings"
                     showDescription -> "description"
@@ -135,56 +146,84 @@ class MainActivity : ComponentActivity() {
                     (fadeIn(tween(300)) + slideInHorizontally(initialOffsetX = { it / 4 })).togetherWith(fadeOut(tween(300)) + slideOutHorizontally(targetOffsetX = { -it / 4 }))
                 }, label = "Menu") { overlay ->
                     when (overlay) {
+                        "desk" -> DeskClockScreen(onBack = { showDeskClock = false })
                         "dev" -> DeveloperModeScreen(settings = appSettings, onSettingsChange = ::updateSettings, onBack = { showDeveloperMode = false })
                         "settings" -> SettingsScreen(settings = appSettings, onSettingsChange = ::updateSettings, onBack = { showSettings = false }, onOpenDeveloperMode = { showDeveloperMode = true })
                         "description" -> DescriptionScreen(sizeMultiplier = appSettings.sizeMultiplier, onBack = { showDescription = false })
                         "help" -> HelpScreen(onBack = { showHelp = false })
-
-                        // Тут только UtilsScreen, AiScreen вызывается внутри
                         "utils" -> UtilsScreen(
                             scaleMultiplier = appSettings.sizeMultiplier,
                             onBack = { showUtils = false },
-                            onOpenAi = {}, // Заглушка, так как AI внутри
+                            onOpenAi = {},
                             onOpenScreen = { screen ->
                                 currentScreen = screen
                                 sharedPreferences.edit().putInt("current_screen", screen.ordinal).apply()
                                 showUtils = false
                             },
                             onOpenSettings = {
-                                // Настройки — оверлей, флаг showSettings его и открывает
                                 showSettings = true
                                 showUtils = false
                             },
-                            timeZone = appSettings.timeZoneId?.let { java.util.TimeZone.getTimeZone(it) } ?: java.util.TimeZone.getDefault(),
-                            timeZoneLabel = (appSettings.timeZoneId ?: java.util.TimeZone.getDefault().id).substringAfterLast('/').replace('_', ' ')
+                            timeZone = appSettings.timeZoneId?.let { TimeZone.getTimeZone(it) } ?: TimeZone.getDefault(),
+                            timeZoneLabel = (appSettings.timeZoneId ?: TimeZone.getDefault().id).substringAfterLast('/').replace('_', ' ')
                         )
 
                         else -> {
                             val activity = context as Activity
-                            // Уведомления о батарее без разрешения молча не показываются — запрашиваем его при старте
                             LaunchedEffect(Unit) {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                                    activity.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 0)
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                    activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
                                 }
                             }
                             Scaffold(
                                 modifier = Modifier.fillMaxSize(),
                                 containerColor = MaterialTheme.colorScheme.background,
                                 bottomBar = {
-                                    NavigationBar(modifier = Modifier.height(90.dp), containerColor = MaterialTheme.colorScheme.surfaceVariant) {
-                                        Screen.entries.forEach { screen ->
-                                            NavigationBarItem(
-                                                icon = { Icon(screen.icon, screen.label, modifier = Modifier.size((28 * appSettings.sizeMultiplier).dp)) },
-                                                label = { Text(tr(screen.label), fontSize = (12 * appSettings.sizeMultiplier).sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                                selected = currentScreen == screen, alwaysShowLabel = true,
-                                                onClick = {
-                                                    currentScreen = screen
-                                                    // Выбранная вкладка переживает поворот, смену темы и языка
-                                                    sharedPreferences.edit().putInt("current_screen", screen.ordinal).apply()
-                                                },
-                                                colors = NavigationBarItemDefaults.colors(selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer, selectedTextColor = MaterialTheme.colorScheme.onSurface, indicatorColor = MaterialTheme.colorScheme.secondaryContainer)
-                                            )
+                                    Surface(
+                                        tonalElevation = 6.dp,
+                                        shadowElevation = 8.dp,
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        NavigationBar(
+                                            modifier = Modifier.height(84.dp),
+                                            containerColor = Color.Transparent,
+                                            tonalElevation = 0.dp
+                                        ) {
+                                            Screen.entries.forEach { screen ->
+                                                val isSelected = currentScreen == screen
+                                                NavigationBarItem(
+                                                    icon = {
+                                                        Icon(
+                                                            imageVector = screen.icon,
+                                                            contentDescription = screen.label,
+                                                            modifier = Modifier.size((26 * appSettings.sizeMultiplier).dp)
+                                                        )
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = tr(screen.label),
+                                                            fontSize = (12 * appSettings.sizeMultiplier).sp,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    selected = isSelected,
+                                                    alwaysShowLabel = true,
+                                                    onClick = {
+                                                        currentScreen = screen
+                                                        sharedPreferences.edit().putInt("current_screen", screen.ordinal).apply()
+                                                    },
+                                                    colors = NavigationBarItemDefaults.colors(
+                                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -198,8 +237,9 @@ class MainActivity : ComponentActivity() {
                                                 onOpenDescription = { showDescription = true },
                                                 onOpenHelp = { showHelp = true },
                                                 onOpenUtils = { showUtils = true },
+                                                onOpenDeskClock = { showDeskClock = true },
                                                 onOpenGitHub = {
-                                                    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/adelka4745/ShellClock"))
+                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/adelka4745/ShellClock"))
                                                     context.startActivity(intent)
                                                 }
                                             )
@@ -212,7 +252,6 @@ class MainActivity : ComponentActivity() {
                                                 mainCityName = appSettings.mainCityName,
                                                 timeZoneId = appSettings.timeZoneId,
                                                 onMainCityChange = { cityName ->
-                                                    // Главный город в «Мире» — это ваш часовой пояс: на него смотрят остальные города
                                                     val zone = citiesList.firstOrNull { it.name == cityName }?.timezone
                                                     updateSettings(appSettings.copy(mainCityName = cityName, timeZoneId = zone))
                                                 }
@@ -231,9 +270,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadSettings(prefs: android.content.SharedPreferences): AppSettings {
+    private fun loadSettings(prefs: SharedPreferences): AppSettings {
         return AppSettings(
-            themeStyle = ThemeStyle.entries.getOrElse(prefs.getInt("theme_style", 1)) { ThemeStyle.CLASSIC_DARK },
+            themeStyle = ThemeStyle.entries.getOrElse(prefs.getInt("theme_style", 0)) { ThemeStyle.AUTO },
             sortType = SortType.entries.getOrElse(prefs.getInt("sort_type", 0)) { SortType.BY_NAME },
             sizeMultiplier = prefs.getFloat("size_scale", 1.0f), showSeconds = prefs.getBoolean("show_seconds", true),
             timeFormat = prefs.getInt("time_format", 24), showDateUnderClock = prefs.getBoolean("show_date", false),
@@ -242,17 +281,19 @@ class MainActivity : ComponentActivity() {
             customColor = if (prefs.contains("custom_color")) prefs.getInt("custom_color", -1) else null,
             mainCityName = prefs.getString("main_city", null),
             appLanguage = prefs.getString("app_language", "ru") ?: "ru",
-            timeZoneId = prefs.getString("time_zone", null)
+            timeZoneId = prefs.getString("time_zone", null),
+            hourlyChime = prefs.getBoolean("hourly_chime", false)
         )
     }
 
-    private fun saveSettings(prefs: android.content.SharedPreferences, settings: AppSettings) {
+    private fun saveSettings(prefs: SharedPreferences, settings: AppSettings) {
         prefs.edit().apply {
             putInt("theme_style", settings.themeStyle.ordinal); putInt("sort_type", settings.sortType.ordinal)
             putFloat("size_scale", settings.sizeMultiplier); putBoolean("show_seconds", settings.showSeconds)
             putInt("time_format", settings.timeFormat); putBoolean("show_date", settings.showDateUnderClock)
             putBoolean("hide_empty", settings.hideEmptyRegions); putBoolean("show_tz_name", settings.showTimezoneName)
             putBoolean("dev_mode", settings.isDeveloperMode)
+            putBoolean("hourly_chime", settings.hourlyChime)
             settings.customColor?.let { putInt("custom_color", it) } ?: remove("custom_color")
             settings.mainCityName?.let { putString("main_city", it) } ?: remove("main_city")
             putString("app_language", settings.appLanguage)
