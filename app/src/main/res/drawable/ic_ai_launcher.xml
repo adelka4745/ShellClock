@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Background Circle / Rounded Square -->
+    <path
+        android:fillColor="#1F1B24"
+        android:pathData="M 0,0 H 108 V 108 H 0 Z" />
+    <path
+        android:fillColor="#3700B3"
+        android:pathData="M 54,14 C 31.9,14 14,31.9 14,54 C 14,76.1 31.9,94 54,94 C 76.1,94 94,76.1 94,54 C 94,31.9 76.1,14 54,14 Z" />
+    <!-- AI Sparkle Core Main Center -->
+    <path
+        android:fillColor="#BB86FC"
+        android:pathData="M 54,28 C 54,42 42,54 28,54 C 42,54 54,66 54,80 C 54,66 66,54 80,54 C 66,54 54,42 54,28 Z" />
+    <!-- Top Right Small Sparkle -->
+    <path
+        android:fillColor="#03DAC6"
+        android:pathData="M 78,24 C 78,30 72,34 66,34 C 72,34 78,38 78,44 C 78,38 84,34 90,34 C 84,34 78,30 78,24 Z" />
+    <!-- Bottom Left Small Sparkle -->
+    <path
+        android:fillColor="#03DAC6"
+        android:pathData="M 30,70 C 30,75 26,78 21,78 C 26,78 30,82 30,87 C 30,82 34,78 39,78 C 34,78 30,75 30,70 Z" />
+</vector>

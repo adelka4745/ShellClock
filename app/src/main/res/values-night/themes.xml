@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Ночной режим системы: окно тёмное и для светлых тем, чтобы старт не мигал белым -->
+    <style name="Theme.ShellClock" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+</resources>
