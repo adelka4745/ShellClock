@@ -1,7 +1,9 @@
 package com.sova.shellclock
 
 import android.content.Context
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.speech.RecognizerIntent
 import android.graphics.Paint
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -45,8 +47,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -137,7 +144,7 @@ fun UtilsScreen(
                         }
                         Spacer(Modifier.width(16.dp))
                         Column {
-                            Text("Sova AI / ShellClock AI", fontSize = (18 * scaleMultiplier).sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text(currentAiBrand(context).label + " / ShellClock AI", fontSize = (18 * scaleMultiplier).sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                             Text("Многоязычный ИИ с памятью контекста", fontSize = (13 * scaleMultiplier).sp, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
                         }
                     }
@@ -349,6 +356,7 @@ internal fun AiScreenInternal(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val deviceAgent = remember { DeviceAgent(context) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
@@ -357,6 +365,9 @@ internal fun AiScreenInternal(
     var browserUrl by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var lastQuery by remember { mutableStateOf("") }
+    val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { inputText = it }
+    }
 
     val sessions = remember { mutableStateListOf<AiChatSession>() }
     var activeSessionId by remember { mutableStateOf("") }
@@ -418,7 +429,80 @@ internal fun AiScreenInternal(
     }
 
     fun addAiResponse(reply: String) {
-        addMessageToActiveSession(AiChatMessage(sender = "ShellClock AI", text = reply, isUser = false))
+        // Имя помощника в ответе всегда совпадает с выбранной иконкой SovaAI/ZedAI
+        addMessageToActiveSession(AiChatMessage(sender = "ShellClock AI", text = applyAiBrand(reply, currentAiBrand(context)), isUser = false))
+    }
+
+    // Ответ базы знаний на языке пользователя (или языке интерфейса), если перевода нет — остаётся русский текст
+    fun localizedFactAnswer(intent: AiIntent.Fact, language: String? = null): String {
+        val fact = intent.fact ?: return intent.answer
+        val detailed = intent.answer == fact.detailed
+        return AiAnswerI18n.localized(context, fact, detailed, language) ?: intent.answer
+    }
+
+    // Исполнение любого локального намерения ИИ в одном месте
+    fun executeLocalIntent(intent: AiIntent, language: String): Boolean {
+        when (intent) {
+            is AiIntent.Arithmetic -> addAiResponse("${intent.expression} = ${formatResult(intent.value)}")
+            is AiIntent.Fact -> addAiResponse(localizedFactAnswer(intent, language))
+            is AiIntent.City -> addAiResponse(describeCity(intent.city))
+            is AiIntent.Help -> addAiResponse(buildHelpText(language))
+            is AiIntent.Alarm -> {
+                addAlarm(context, intent.request.hour, intent.request.minute, intent.request.second)
+                addAiResponse(describeAlarm(intent.request))
+            }
+            is AiIntent.Timer -> {
+                val serviceIntent = Intent(context, TimerForeground::class.java).apply {
+                    putExtra("TIME_LEFT", intent.spec.totalSeconds)
+                }
+                ContextCompat.startForegroundService(context, serviceIntent)
+                addAiResponse(describeTimer(intent.spec))
+            }
+            is AiIntent.Convert -> addAiResponse(intent.answer)
+            is AiIntent.Translate -> {
+                scope.launch {
+                    isLoading = true
+                    val translated = fetchTranslation(intent.request.text, intent.request.from, intent.request.to)
+                    addAiResponse(translated ?: NETWORK_ERROR)
+                    isLoading = false
+                }
+            }
+            is AiIntent.OpenScreen -> {
+                onOpenScreen(intent.screen)
+                addAiResponse("Открываю: ${intent.screen.label}")
+            }
+            is AiIntent.OpenUtility -> {
+                onOpenUtility(intent.name)
+                addAiResponse("Открываю: ${intent.name}")
+            }
+            is AiIntent.Search -> {
+                addAiResponse("Открываю поиск в Google по запросу: ${intent.query}")
+                browserUrl = searchUrl(intent.query)
+                showBrowser = true
+            }
+            is AiIntent.DeviceAction -> {
+                val result = DeviceAgent.execute(context, deviceAgent, intent)
+                val message = when (result) {
+                    is DeviceResult.Done -> result.message
+                    is DeviceResult.NeedPermission -> result.message
+                    is DeviceResult.Unavailable -> result.message
+                    null -> "Не удалось выполнить действие"
+                }
+                addAiResponse(message)
+            }
+            is AiIntent.OpenApp -> {
+                val result = DeviceAgent.execute(context, deviceAgent, intent)
+                val message = when (result) {
+                    is DeviceResult.Done -> result.message
+                    is DeviceResult.NeedPermission -> result.message
+                    is DeviceResult.Unavailable -> result.message
+                    null -> "Приложение не найдено"
+                }
+                addAiResponse(message)
+            }
+            is AiIntent.SmallTalk -> addAiResponse(smallTalkReply(intent.type))
+        }
+        return true
     }
 
     // ПОМНЯЩИЙ КОНТЕКСТ ДИАЛОГА ИИ
@@ -431,18 +515,20 @@ internal fun AiScreenInternal(
             val historyContext = currentSession?.messages?.takeLast(6)?.joinToString(" ") { it.text } ?: ""
             val fullPromptWithContext = if (historyContext.isNotBlank()) "$historyContext $question" else question
 
-            when (val intent = resolveLocalIntent(question, DEFAULT_AI_FACTS) ?: resolveLocalIntent(fullPromptWithContext, DEFAULT_AI_FACTS)) {
-                is AiIntent.Arithmetic -> addAiResponse("${intent.expression} = ${formatResult(intent.value)}")
-                is AiIntent.Fact -> addAiResponse(intent.answer)
-                else -> {
-                    val article = fetchWikipediaSummary(question)
-                    if (article != null) {
-                        addAiResponse(article)
-                    } else {
-                        addAiResponse("Открываю поиск в Google по вашему запросу...")
-                        browserUrl = searchUrl(question)
-                        showBrowser = true
-                    }
+            val lang = detectTextLanguage(question)
+            val intent = resolveLocalIntent(question, DEFAULT_AI_FACTS)
+                ?: resolveLocalIntent(fullPromptWithContext, DEFAULT_AI_FACTS)
+                ?: translatedLocalIntent(context, question)
+            if (intent != null) {
+                executeLocalIntent(intent, lang)
+            } else {
+                val article = searchAnswer(question, lang)
+                if (article != NETWORK_ERROR) {
+                    addAiResponse(article)
+                } else {
+                    addAiResponse("Открываю поиск в Google по вашему запросу...")
+                    browserUrl = searchUrl(question)
+                    showBrowser = true
                 }
             }
             isLoading = false
@@ -460,6 +546,7 @@ internal fun AiScreenInternal(
         addMessageToActiveSession(AiChatMessage(sender = "Вы", text = trimmed, isUser = true))
         inputText = ""
         val normalized = normalizeCommand(trimmed)
+        val inputLanguage = detectTextLanguage(trimmed)
 
         if (normalized.contains("открой в браузере") || normalized.contains("гугл") || normalized.contains("google") || normalized.contains("найди в инете")) {
             val queryToSearch = if (lastQuery.isNotEmpty()) lastQuery else trimmed
@@ -469,7 +556,11 @@ internal fun AiScreenInternal(
             return
         }
 
-        val isCodeReq = normalized.contains("код") || normalized.contains("программ") || normalized.contains("напиши") || normalized.contains("скрипт") || normalized.contains("как написать") || normalized.contains("code")
+        val isCodeReq = normalized.contains("/code") ||
+            (normalized.contains("напиши") && (normalized.contains("код") || normalized.contains("программ") || normalized.contains("скрипт") || normalized.contains("функци"))) ||
+            (normalized.contains("код") && (normalized.contains("пример") || normalized.contains("сгенерир") || normalized.contains("код на "))) ||
+            normalized.contains("generate code") || normalized.contains("write code") ||
+            normalized.contains("скрипт") || normalized.contains("как написать код")
         if (isCodeReq) {
             val sample = generateCodeSample(trimmed)
             addAiResponse(sample)
@@ -478,15 +569,15 @@ internal fun AiScreenInternal(
 
         when {
             isGreeting(trimmed) -> {
-                addAiResponse(AI_GREETING_REPLY)
+                addAiResponse(aiGreetingReply(inputLanguage))
                 return
             }
             isThanks(trimmed) -> {
-                addAiResponse("Пожалуйста! Обращайтесь ещё! / You're welcome! / Рәхмәт!")
+                addAiResponse(aiThanksReply(inputLanguage))
                 return
             }
             isFarewell(trimmed) -> {
-                addAiResponse("До свидания! Всегда к вашим услугам! / Goodbye! / Сау булыгыз!")
+                addAiResponse(aiFarewellReply(inputLanguage))
                 return
             }
         }
@@ -552,15 +643,21 @@ internal fun AiScreenInternal(
             return
         }
 
+        findCityIntent(trimmed)?.let { intent ->
+            addAiResponse(describeCity(intent.city))
+            return
+        }
+
         if (isDateQuestion(trimmed)) {
             addAiResponse(describeDate(timeZone))
             return
         }
 
         val wantsTime = tokenize(trimmed).any {
-            it in setOf("время", "таймзон", "зон", "часов") || trimmed.lowercase().contains("который час")
-        } && !trimmed.lowercase().contains("миров")
-        if (wantsTime) {
+            it in setOf("время", "таймзон", "зон", "часов")
+        } || trimmed.lowercase().contains("который час") ||
+            Regex("""\bwhat time is it\b|\bcurrent time\b|\bwhat is the time\b""").containsMatchIn(trimmed.lowercase())
+        if (wantsTime && !trimmed.lowercase().contains("миров")) {
             addAiResponse(describeNow(timeZone))
             return
         }
@@ -592,8 +689,10 @@ internal fun AiScreenInternal(
         }
 
         when {
+            normalized.contains("видео") && (normalized.contains("камер") || normalized.contains("запис") || normalized.contains("сними")) ->
+                openActivity(Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA), "Нет приложения для видеокамеры")
             normalized.contains("камера") || normalized.contains("фото") ->
-                openActivity(Intent(MediaStore.ACTION_IMAGE_CAPTURE), "Нет приложения для камеры")
+                openActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Нет приложения для камеры")
             normalized.contains("позвони") || normalized.contains("звонок") || normalized.contains("набрать") -> {
                 val digits = normalized.filter { it.isDigit() }
                 openActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")), "Нет приложения для звонков")
@@ -609,22 +708,15 @@ internal fun AiScreenInternal(
                 showBrowser = true
             }
             else -> {
-                when (val intent = resolveLocalIntent(trimmed, DEFAULT_AI_FACTS)) {
-                    is AiIntent.Arithmetic -> addAiResponse("${intent.expression} = ${formatResult(intent.value)}")
-                    is AiIntent.Fact -> addAiResponse(intent.answer)
-                    is AiIntent.OpenScreen -> {
-                        onOpenScreen(intent.screen)
-                        addAiResponse("Открываю: ${intent.screen.label}")
-                    }
-                    is AiIntent.OpenUtility -> {
-                        onOpenUtility(intent.name)
-                        addAiResponse("Открываю: ${intent.name}")
-                    }
-                    else -> {
-                        val query = cleanupQuestion(trimmed)
-                        if (query.isNotEmpty()) ask(query)
-                        else addAiResponse("Не понял команду. Задайте любой вопрос на русском, английском, татарском или других языках!")
-                    }
+                val intent = resolveLocalIntent(trimmed, DEFAULT_AI_FACTS)
+                if (intent != null && intent !is AiIntent.Fact && intent !is AiIntent.Arithmetic) {
+                    executeLocalIntent(intent, inputLanguage)
+                } else if (intent is AiIntent.Fact || intent is AiIntent.Arithmetic) {
+                    executeLocalIntent(intent, inputLanguage)
+                } else {
+                    val query = cleanupQuestion(trimmed)
+                    if (query.isNotEmpty()) ask(query)
+                    else addAiResponse("Не понял команду. Задайте любой вопрос на русском, английском, татарском или других языках!")
                 }
             }
         }
@@ -852,13 +944,16 @@ internal fun AiScreenInternal(
                         Icon(Icons.Default.Menu, contentDescription = tr("История диалогов"))
                     }
                     Text(
-                        text = currentSession?.title ?: "Sova AI",
+                        text = currentSession?.title ?: currentAiBrand(context).label,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = tr("Настройки ИИ"))
+                    }
                     IconButton(onClick = { createNewSession() }) {
                         Icon(Icons.Default.Add, contentDescription = tr("Новый чат"))
                     }
@@ -878,11 +973,10 @@ internal fun AiScreenInternal(
                     Spacer(Modifier.height(16.dp))
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(20.dp)) {
-                            Text("👋 Многоязычный ShellClock / Sova AI!", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("👋 Многоязычный ShellClock / " + currentAiBrand(context).label + "!", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 "• Запоминает контекст диалога в течение всей беседы\n" +
-                                "• Переключение провайдеров API (нажатие ⚙️ в шапке)\n" +
                                 "• Многоязычный словарь (RU, EN, TT, DE, FR, ES, IT, TR, KK, UZ, ZH, JA)\n" +
                                 "• Генерация кода: Python, Kotlin, Java, C++, C, Assembly, Go, Rust, Bash, SQL, HTML",
                                 fontSize = 14.sp,
@@ -928,8 +1022,23 @@ internal fun AiScreenInternal(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 trailingIcon = {
-                    IconButton(onClick = { executeCommand(inputText) }) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Отправить", tint = MaterialTheme.colorScheme.primary)
+                    Row {
+                        IconButton(onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                            }
+                            try {
+                                speechLauncher.launch(intent)
+                            } catch (e: ActivityNotFoundException) {
+                                Toast.makeText(context, "Распознавание речи недоступно", Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Icon(Icons.Default.Mic, contentDescription = "Голосовой ввод", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(onClick = { executeCommand(inputText) }) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Отправить", tint = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             )
@@ -945,23 +1054,16 @@ private fun RenderMarkdownText(text: String) {
     val clipboardManager = LocalClipboardManager.current
     val copiedMessage = tr("Код скопирован в буфер!")
 
-    val codeBlockRegex = Regex("""```(\w*)\n?([\s\S]*?)```""")
+    val codeBlockRegex = Regex("""```([\w+-]*)\n?([\s\S]*?)```""")
     val matches = codeBlockRegex.findAll(text).toList()
-
-    if (matches.isEmpty()) {
-        Text(text = text, fontSize = 15.sp)
-        return
-    }
-
     var lastIndex = 0
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (match in matches) {
             val range = match.range
             if (range.first > lastIndex) {
                 val normalPart = text.substring(lastIndex, range.first).trim()
-                if (normalPart.isNotEmpty()) {
-                    Text(text = normalPart, fontSize = 15.sp)
-                }
+                if (normalPart.isNotEmpty()) RenderMarkdownBlocks(normalPart)
             }
 
             val lang = match.groupValues[1].ifBlank { "CODE" }.uppercase()
@@ -1007,10 +1109,132 @@ private fun RenderMarkdownText(text: String) {
 
         if (lastIndex < text.length) {
             val remaining = text.substring(lastIndex).trim()
-            if (remaining.isNotEmpty()) {
-                Text(text = remaining, fontSize = 15.sp)
+            if (remaining.isNotEmpty()) RenderMarkdownBlocks(remaining)
+        }
+    }
+}
+
+// Блочная разметка: заголовки, списки, цитаты, абзацы
+@Composable
+private fun RenderMarkdownBlocks(text: String) {
+    val lines = text.lines()
+    val bulletRegex = Regex("""^[-*+•]\s+""")
+    val numberRegex = Regex("""^\d+[.)]\s+""")
+    val hrRegex = Regex("""^([-*_])\1{2,}$""")
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            when {
+                line.isEmpty() -> i++
+                hrRegex.matches(line) -> { Spacer(Modifier.height(2.dp)); i++ }
+                line.startsWith("#") -> {
+                    val level = line.takeWhile { it == '#' }.length.coerceIn(1, 3)
+                    val title = line.drop(level).trim()
+                    val size = when (level) { 1 -> 20.sp; 2 -> 18.sp; else -> 16.sp }
+                    Text(buildInlineMarkdown(title), fontSize = size, fontWeight = FontWeight.Bold)
+                    i++
+                }
+                line.startsWith(">") -> {
+                    Text(
+                        buildInlineMarkdown(line.drop(1).trim()),
+                        fontSize = 15.sp,
+                        fontStyle = FontStyle.Italic,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 10.dp)
+                    )
+                    i++
+                }
+                bulletRegex.containsMatchIn(line) -> {
+                    val item = line.replaceFirst(bulletRegex, "")
+                    Row(modifier = Modifier.padding(start = 4.dp)) {
+                        Text("•", fontSize = 15.sp, modifier = Modifier.padding(end = 8.dp))
+                        Text(buildInlineMarkdown(item), fontSize = 15.sp)
+                    }
+                    i++
+                }
+                numberRegex.containsMatchIn(line) -> {
+                    val num = numberRegex.find(line)?.value?.trim() ?: ""
+                    val item = line.replaceFirst(numberRegex, "")
+                    Row(modifier = Modifier.padding(start = 4.dp)) {
+                        Text(num, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(end = 8.dp))
+                        Text(buildInlineMarkdown(item), fontSize = 15.sp)
+                    }
+                    i++
+                }
+                else -> {
+                    val paragraph = mutableListOf(line)
+                    i++
+                    while (i < lines.size) {
+                        val next = lines[i].trim()
+                        if (next.isEmpty() || next.startsWith("#") || next.startsWith(">") ||
+                            bulletRegex.containsMatchIn(next) || numberRegex.containsMatchIn(next) || hrRegex.matches(next)
+                        ) break
+                        paragraph += next
+                        i++
+                    }
+                    Text(buildInlineMarkdown(paragraph.joinToString("\n")), fontSize = 15.sp)
+                }
             }
         }
+    }
+}
+
+// Инлайн-разметка: **жирный**, *курсив*, `код`, ~~зачёркнутый~~, [ссылка](url)
+private fun buildInlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    while (i < text.length) {
+        if (text[i] == '`') {
+            val end = text.indexOf('`', i + 1)
+            if (end > i) {
+                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0x33888888))) {
+                    append(text.substring(i + 1, end))
+                }
+                i = end + 1
+                continue
+            }
+        }
+        val two = if (i + 1 < text.length) text.substring(i, i + 2) else ""
+        if (two == "**" || two == "__") {
+            val end = text.indexOf(two, i + 2)
+            if (end > i + 1) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(text.substring(i + 2, end)) }
+                i = end + 2
+                continue
+            }
+        }
+        if (two == "~~") {
+            val end = text.indexOf("~~", i + 2)
+            if (end > i + 1) {
+                withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(text.substring(i + 2, end)) }
+                i = end + 2
+                continue
+            }
+        }
+        if (text[i] == '*' || text[i] == '_') {
+            val marker = text[i]
+            val end = text.indexOf(marker, i + 1)
+            if (end > i + 1) {
+                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(text.substring(i + 1, end)) }
+                i = end + 1
+                continue
+            }
+        }
+        if (text[i] == '[') {
+            val close = text.indexOf(']', i + 1)
+            if (close > i && close + 1 < text.length && text[close + 1] == '(') {
+                val end = text.indexOf(')', close + 2)
+                if (end > close) {
+                    withStyle(SpanStyle(color = Color(0xFF1E88E5), textDecoration = TextDecoration.Underline)) {
+                        append(text.substring(i + 1, close))
+                    }
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        append(text[i])
+        i++
     }
 }
 
@@ -1070,13 +1294,172 @@ private fun MemeScreen() {
         "Почему секундомер никогда не опаздывает? Потому что у него все секунды под контролем!",
         "Лучший будильник — это громкий звук падающего телефона на плитку.",
         "Офлайн AI в ShellClock: работает даже в бункере и на необитаемом острове!",
-        "Дэвид Базуки пытается удалить эту строчку мема, но у него нет прав доступа."
+        "Дэвид Базуки пытается удалить эту строчку мема, но у него нет прав доступа.",
+        "Дэвид Базуки зашёл в магазин классических голов: «Извините, мы больше не продаём классику». — «Но я же её и удалил!» — «Вот поэтому и не продаём».",
+        "Дэвид Базуки — единственный разработчик, который патчит не баги, а воспоминания игроков.",
+        "Почему Дэвид Базуки спит спокойно? Потому что кошмары боятся, что он их удалит.",
+        "Дэвид Базуки нанял страшную черепаху в отдел модерации. Теперь она кусает за комментарии.",
+        "Диалог в Roblox: «Где моё классическое лицо?». — «Эволюция». — «Верни, эволюция».",
+        "Дэвид Базуки сказал «мы слушаем сообщество», но слушает он только звук кассового аппарата.",
+        "Страшная черепаха увидела Roblox Plus и поползла ещё медленнее — чтобы успеть подумать.",
+        "Дэвид Базуки не верит в проклятия. Он верит в аналитику: у проклятий отличная вовлечённость.",
+        "Если Дэвид Базуки удалит ещё одну классическую голову, у страшной черепахи закончится работа.",
+        "Каждая новая обновка Roblox: «Мы всё услышали» — и добавили ещё одну монетизацию.",
+        "Дэвид Базуки думает, что «бесплатно» — это жанр. Мы думаем, что это реклама.",
+        "Страшная черепаха и Дэвид Базуки поспорили, кто медленнее. Победила подписка.",
+        "В Roblox теперь нет классических лиц, зато есть классические счета за Robux.",
+        "Дэвид Базуки придумал «эволюцию». Игроки придумали слово покороче, но модерация его удалила.",
+        "Если бы Дэвид Базуки удалял баги так же быстро, как классические головы, игра уже работала бы идеально.",
+        "Страшная черепаха — единственный модератор, которому платят не Robux, а спокойствием.",
+        "Мой код не работает. Мой код работает неправильно. Мой код работает идеально — я не понимаю почему.",
+        "Документация — это письмо себе из прошлого, которое ты всё равно не прочитаешь.",
+        "Опытный программист не ищет ошибку. Он ждёт, пока ошибка найдёт его сама.",
+        "Дизайн-ревью: «Сдвинь на пиксель». Спустя 20 пикселей выяснилось, что дело было в шрифте.",
+        "Единственная стабильная версия софта — это та, что лежит в бэкапе.",
+        "Если ошибка воспроизводится только у заказчика — значит, она не баг, а фича заказчика.",
+        "Git: «merge conflict». Я: «ты сам себе конфликт».",
+        "Комментарий в коде: «здесь не трогать». Мне 3 месяца назад: «здесь не трогать».",
+        "Оптимизация до обеда: «сделаем фичу». Оптимизация после обеда: «сделаем колонку в базе».",
+        "Когда тесты зелёные, но ты сам не веришь: запускаю ещё раз — теперь на всякий случай.",
+        "Отладка по-новичку: printf куда угодно. Отладка по-сеньору: printf туда, где точно не ждал.",
+        "Вечный вопрос: если поднять сервер и никто не зашёл — он вообще запущен?",
+        "Отложить задачу в бэклог — значит поверить в будущее себя. Будущий я уже отложил её ещё раз.",
+        "Мой любимый дедлайн — вчера. Он всегда вовремя.",
+        "Технический долг — это кредит под проценты, которые платит следующий разработчик.",
+        "Джуниор спрашивает «как?». Сеньор спрашивает «зачем?». Интерн спрашивает «сколько за это платят?».",
+        "Кнопка «Попробовать позже» — самая честная кнопка в приложении.",
+        "Я не опаздываю. Я оптимизирую время прибытия под твоё терпение.",
+        "Будильник на 7:00 — это договор с утром. Утро договор не подписало.",
+        "Мои планы на утро: проснуться раньше. Мой будильник: «а ты уверен?»",
+        "Время летит быстрее, когда ты ждёшь, и медленнее, когда таймер уже тикает.",
+        "Пять минут сна — это отдельная единица измерения, которая длится 40 минут.",
+        "На будильнике «Позже» есть кнопка «победить себя».",
+        "Часы не идут — они убегают. Особенно по утрам.",
+        "Лучший способ выспаться вчера — это не смотреть сериал ночью сегодня.",
+        "Я хотел лечь пораньше. Телефон решил, что это только предложение.",
+        "В неделе так мало пятниц и так много понедельников.",
+        "Таймер на 5 минут для чая — 5 минут. Таймер на 5 минут для меня — 2 минуты.",
+        "Часовой пояс моего мозга: UTC+«ещё пять минуточек».",
+        "Будильники, которые никто не слышит, придуманы для тех, кто не ложится.",
+        "Калькулятор в голове: 2+2=4. Калькулятор в телефоне: «уверен?»",
+        "AI в ShellClock ответил на вопрос быстрее, чем я успел его набрать. Мы с ним теперь в конкуренции.",
+        "Если спросить AI дважды, он не обидится. Он просто второй раз тише и точнее.",
+        "Мой телефон знает обо мне больше, чем я. И всё равно предлагает «ещё одну серию».",
+        "Фонарик может осветить комнату, но не может осветить путь к зарядке.",
+        "Зарядка 100% — и через час 30%. Наука всё ещё не объяснила, где остальные 70.",
+        "Компас всегда знает, где север. Я не всегда знаю, где мой кофе.",
+        "Секундомер и будильник поспорили, кто главнее. Победил тот, что без кнопки «позже».",
+        "Мой принтер — единственное устройство, которое требует доказательств перед печатью.",
+        "Wi-Fi держится за 2% сигнала как за последнюю надежду.",
+        "Обновление ПО: «исправлены мелкие ошибки». Чьи, мои?",
+        "Кнопка «Отмена» — самое страшное слово для любого дизайнера.",
+        "Великая истина: если оно работает, не спрашивай почему.",
+        "Мой список дел: 1) составить список дел. Готово, переносим на завтра.",
+        "Дэвид Базуки не удаляет классические головы — он просто называет это «обновлением воспоминаний».",
+        "Страшная черепаха открыла Roblox: «Где мой панцирь?» — «Это эволюция».",
+        "Roblox Plus: платишь больше — классическая голова всё равно не возвращается.",
+        "Дэвид Базуки сказал «это последнее обновление». Игроки уже слышали это в прошлом году.",
+        "В Roblox добавили новый смайлик: он смотрит на ценник и плачет.",
+        "Страшная черепаха прошла курсы модерации: теперь она кусает не только комментарии, но и Robux.",
+        "Сеньор-разработчик не пишет код. Он пишет комментарий «почему так нельзя» и уходит на созвон.",
+        "Мой код прошёл ревью. Ревью прошло мимо кода.",
+        "Хороший коммит-месседж: «fix». Отличный: «fix fix final final v2».",
+        "Локально всё работает — значит, баг просто стесняется.",
+        "Если баг не воспроизводится, он просто стесняется.",
+        "Рекурсия: чтобы понять рекурсию, нужно понять рекурсию.",
+        "Код-ревью: «мелкая правка» — 47 изменённых файлов.",
+        "Утро — это когда будильник уже проиграл, а ты ещё нет.",
+        "Кнопка «Позже» — это не кнопка, это образ жизни.",
+        "План на утро: встать в 6:00. Реальность: «ещё пять минуточек» × 12.",
+        "Сон до будильника — лучший сон. Будильник это знает и звенит раньше.",
+        "Кофе утром — единственный ритуал, который я не переношу на потом.",
+        "Понедельник — это не день недели, это проверка характера.",
+        "Таймер на 3 минуты для лапши — 3 минуты. Таймер на 3 минуты для меня — 47 секунд.",
+        "Время — это то, что бежит быстрее, когда ты уже опаздываешь.",
+        "Секундомер не врёт. Он просто показывает, как медленно я думаю.",
+        "Минута до конца рабочего дня длится дольше, чем весь рабочий день.",
+        "Часы в телефоне и часы на стене никогда не договорятся.",
+        "Отсчёт до отпуска идёт медленнее, чем сам отпуск.",
+        "Телефон: 100% зарядки. Через час: «Ну, 30% — тоже неплохо».",
+        "Чем важнее звонок, тем громче уведомление, которое ты забыл выключить.",
+        "Фонарик есть в каждом телефоне, но только в самый нужный момент он «недоступен».",
+        "Компас в телефоне показывает север. Я показываю направление к розетке.",
+        "Обновление системы: «Мы стали быстрее». Перезагрузка: «Подождите…».",
+        "Блютуз подключается к наушникам ровно тогда, когда ты уже достал провод.",
+        "ShellClock не спрашивает, зачем тебе шестой будильник. Он просто ставит его.",
+        "Офлайн-ИИ в ShellClock: интернет отключили — он даже не заметил.",
+        "Я спросил у ИИ «сколько времени». Он ответил «пора вставать».",
+        "Будильник ShellClock настолько точный, что срабатывает раньше твоего «ещё пять минуточек».",
+        "В ShellClock есть всё: часы, будильник, таймер и немного философии.",
+        "ИИ ShellClock знает 12 языков, но «ещё пять минуточек» понимает на всех.",
+        "Если дела идут хорошо — проверь, всё ли ты сохранил.",
+        "План на день: сделать всё. Реальность: сделать список того, что сделаешь завтра.",
+        "Мой мозг генерирует лучшие идеи ровно перед сном.",
+        "Кофе не решает проблемы. Но он помогает их игнорировать бодрее.",
+        "Лучший способ начать новую жизнь — перенести всё на завтра.",
+        "Опыт — это то, что ты получаешь, когда не получил то, что хотел.",
+        "До обеда осталось пять минут — это самые длинные пять минут в жизни.",
+        "Таймер на пиццу: 15 минут. Пицца: «Я ещё не готова».",
+        "Секундомер в спортзале идёт быстрее, чем секундомер в очереди.",
+        "На часах 23:59, а ты только начинаешь жить. Классика.",
+        "Лучшие планы рождаются в пятницу вечером и тихо исчезают к завтраку.",
+        "Если сомневаешься — выпей кофе и подумай ещё раз.",
+        "Совесть — это то, что мешает тебе наслаждаться выходным.",
+        "Взрослая жизнь — это когда ты сам себе говоришь «пора».",
+        "Никогда не откладывай на завтра то, что можно отложить на послезавтра.",
+        "Хорошее настроение — это когда даже очередь кажется короткой.",
+        "ShellClock знает, сколько тебе лет, но никогда не спросит про возраст.",
+        "ИИ в ShellClock не спорит. Он просто тихо оказывается прав."
     ).distinct()
 
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(jokesList) { joke ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
-                Text(joke, modifier = Modifier.padding(16.dp), fontSize = 16.sp)
+    val categories = listOf(
+        "Дэвид Базуки и Roblox" to listOf("Базуки", "Roblox", "Robux", "черепах"),
+        "ShellClock и ИИ" to listOf("ShellClock", "AI", "ИИ", "нейросет", "офлайн"),
+        "Программисты" to listOf(
+            "программист", "код", "баг", "разработчик", "тестировщик", "дедлайн", "сервер", "printf", "Git",
+            "бэклог", "ревью", "документац", "джуниор", "сеньор", "интерн", "тесты", "ошибк",
+            "синтаксическ", "двоичн", "оптимизац", "софт", "бэкап", "заказчик", "коммит", "рекурси",
+            "отладк", "технический долг", "локально", "разработк"
+        ),
+        "Утро и будильники" to listOf(
+            "будильник", "утр", "проснул", "спать", "сна", "выспаться", "лечь", "понедельник",
+            "минуточ", "встать", "«Позже»"
+        ),
+        "Время и таймеры" to listOf(
+            "таймер", "секундомер", "время", "часы", "минут", "опазд", "отпуск", "отсчёт", "секунд"
+        ),
+        "Техника и телефон" to listOf(
+            "телефон", "фонарик", "калькулятор", "заряд", "аккумулятор", "компас", "принтер", "Wi-Fi",
+            "обновление", "кнопка", "экран", "наушник", "блютуз", "розетк", "уведомлен", "перезагрузк"
+        ),
+        "Жизнь и работа" to emptyList()
+    )
+    val jokesByCategory = remember(jokesList) {
+        val grouped = categories.associate { (title, _) -> title to mutableListOf<String>() }
+        jokesList.forEach { joke ->
+            val title = categories.firstOrNull { (_, keywords) -> keywords.any { joke.contains(it, ignoreCase = true) } }?.first
+                ?: categories.last().first
+            grouped.getValue(title).add(joke)
+        }
+        categories.map { (title, _) -> title to grouped.getValue(title) }
+    }
+    var tabIndex by remember { mutableStateOf(0) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ScrollableTabRow(selectedTabIndex = tabIndex, edgePadding = 16.dp, modifier = Modifier.fillMaxWidth()) {
+            jokesByCategory.forEachIndexed { index, (title, _) ->
+                Tab(
+                    selected = tabIndex == index,
+                    onClick = { tabIndex = index },
+                    text = { Text(tr(title), fontSize = 13.sp) }
+                )
+            }
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(jokesByCategory[tabIndex].second) { joke ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
+                    Text(joke, modifier = Modifier.padding(16.dp), fontSize = 16.sp)
+                }
             }
         }
     }
@@ -1450,5 +1833,18 @@ private fun UtilsButton(title: String, subtitle: String, icon: ImageVector, onCl
 
 private fun calculate(a: Double, b: Double, op: String): Double = when (op) {
     "+" -> a + b; "-" -> a - b; "*" -> a * b; "/" -> if (b != 0.0) a / b else Double.NaN; else -> 0.0
+}
+
+// Вопрос на другом языке переводим на русский и ищем в базе знаний (AiKnowledge.kt)
+private suspend fun translatedLocalIntent(context: Context, text: String): AiIntent? {
+    if (text.any { it in 'А'..'я' || it == 'Ё' || it == 'ё' }) return null
+    val prefs = context.getSharedPreferences("shellclock_prefs", Context.MODE_PRIVATE)
+    val language = resolveAppLanguage(prefs.getString("app_language", "ru"))
+    val sources = listOf(language, "auto", "en").filter { it != "ru" }.distinct()
+    for (source in sources) {
+        val translated = fetchTranslation(text, source, "ru") ?: continue
+        resolveLocalIntent(translated, DEFAULT_AI_FACTS)?.let { return it }
+    }
+    return null
 }
 

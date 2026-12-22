@@ -39,9 +39,10 @@ private suspend fun httpGet(url: String): String = withContext(Dispatchers.IO) {
 }
 
 // Краткое определение из Википедии. null — статьи нет или ответ пустой.
-suspend fun fetchWikipediaSummary(query: String): String? = try {
+suspend fun fetchWikipediaSummary(query: String, language: String = "ru"): String? = try {
+    val lang = language.takeIf { it in setOf("ru", "en", "zh", "tt", "de", "fr", "es", "it", "pt", "ja", "tr", "ko", "pl") } ?: "en"
     val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
-    val body = httpGet("https://ru.wikipedia.org/api/rest_v1/page/summary/$encoded")
+    val body = httpGet("https://$lang.wikipedia.org/api/rest_v1/page/summary/$encoded")
     JSONObject(body).optString("extract", "").ifBlank { null }
 } catch (e: Exception) {
     null
@@ -76,8 +77,34 @@ suspend fun fetchTranslation(text: String, from: String, to: String): String? = 
     null
 }
 
-suspend fun searchAnswer(question: String): String {
-    val article = fetchWikipediaSummary(question)
+// Сниппеты веб-выдачи DuckDuckGo (HTML-версия, без ключа). Пустой список — ничего не найдено или сервис недоступен.
+suspend fun fetchWebSnippets(query: String): List<String> = try {
+    val encoded = URLEncoder.encode(query, "UTF-8")
+    val html = httpGet("https://html.duckduckgo.com/html/?q=$encoded")
+    SNIPPET_REGEX.findAll(html)
+        .map { decodeHtml(it.groupValues[1]) }
+        .filter { it.isNotBlank() }
+        .take(3)
+        .toList()
+} catch (e: Exception) {
+    emptyList()
+}
+
+private val SNIPPET_REGEX = Regex("""class="result__snippet"[^>]*>(.*?)</(?:a|div)>""", RegexOption.DOT_MATCHES_ALL)
+
+private fun decodeHtml(raw: String): String = raw
+    .replace(Regex("<[^>]+>"), "")
+    .replace("&amp;", "&")
+    .replace("&quot;", "\"")
+    .replace("&#x27;", "'")
+    .replace("&#39;", "'")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+
+suspend fun searchAnswer(question: String, language: String = "ru"): String {
+    val article = fetchWikipediaSummary(question, language)
     if (article != null) return article
+    val snippets = fetchWebSnippets(question)
+    if (snippets.isNotEmpty()) return snippets.joinToString("\n\n")
     return NETWORK_ERROR
 }

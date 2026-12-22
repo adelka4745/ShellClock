@@ -1,11 +1,13 @@
 package com.sova.shellclock
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Home
@@ -20,78 +22,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.*
-
-data class CityTime(val name: String, val timezone: String, val region: String)
-
-val citiesList: List<CityTime> = listOf(
-    CityTime("Лондон", "Europe/London", "Европа"), CityTime("Париж", "Europe/Paris", "Европа"),
-    CityTime("Берлин", "Europe/Berlin", "Европа"), CityTime("Рим", "Europe/Rome", "Европа"),
-    CityTime("Мадрид", "Europe/Madrid", "Европа"), CityTime("Амстердам", "Europe/Amsterdam", "Европа"),
-    CityTime("Афины", "Europe/Athens", "Европа"), CityTime("Москва", "Europe/Moscow", "Европа"),
-    CityTime("Стамбул", "Europe/Istanbul", "Европа"), CityTime("Киев", "Europe/Kyiv", "Европа"),
-    CityTime("Минск", "Europe/Minsk", "Европа"), CityTime("Вена", "Europe/Vienna", "Европа"),
-    CityTime("Брюссель", "Europe/Brussels", "Европа"), CityTime("Будапешт", "Europe/Budapest", "Европа"),
-    CityTime("Варшава", "Europe/Warsaw", "Европа"), CityTime("Копенгаген", "Europe/Copenhagen", "Европа"),
-    CityTime("Лиссабон", "Europe/Lisbon", "Европа"), CityTime("Осло", "Europe/Oslo", "Европа"),
-    CityTime("Прага", "Europe/Prague", "Европа"), CityTime("Стокгольм", "Europe/Stockholm", "Европа"),
-    CityTime("Хельсинки", "Europe/Helsinki", "Европа"), CityTime("Дублин", "Europe/Dublin", "Европа"),
-    CityTime("Цюрих", "Europe/Zurich", "Европа"), CityTime("Женева", "Europe/Zurich", "Европа"),
-    CityTime("Мюнхен", "Europe/Berlin", "Европа"), CityTime("Гамбург", "Europe/Berlin", "Европа"),
-    CityTime("Милан", "Europe/Rome", "Европа"), CityTime("Неаполь", "Europe/Rome", "Европа"),
-    CityTime("Барселона", "Europe/Madrid", "Европа"), CityTime("Валенсия", "Europe/Madrid", "Европа"),
-    CityTime("Эдинбург", "Europe/London", "Европа"), CityTime("Манчестер", "Europe/London", "Европа"),
-    CityTime("Казань", "Europe/Moscow", "Европа"),
-    CityTime("Дубай", "Asia/Dubai", "Азия"), CityTime("Екатеринбург", "Asia/Yekaterinburg", "Азия"),
-    CityTime("Ташкент", "Asia/Tashkent", "Азия"), CityTime("Алматы", "Asia/Almaty", "Азия"),
-    CityTime("Нью-Дели", "Asia/Kolkata", "Азия"), CityTime("Бангкок", "Asia/Bangkok", "Азия"),
-    CityTime("Сингапур", "Asia/Singapore", "Азия"), CityTime("Шанхай", "Asia/Shanghai", "Азия"),
-    CityTime("Гонконг", "Asia/Hong_Kong", "Азия"), CityTime("Токио", "Asia/Tokyo", "Азия"),
-    CityTime("Сеул", "Asia/Seoul", "Азия"), CityTime("Владивосток", "Asia/Vladivostok", "Азия"),
-    CityTime("Новосибирск", "Asia/Novosibirsk", "Азия"), CityTime("Иерусалим", "Asia/Jerusalem", "Азия"),
-    CityTime("Абу-Даби", "Asia/Dubai", "Азия"), CityTime("Астана", "Asia/Qostanay", "Азия"),
-    CityTime("Баку", "Asia/Baku", "Азия"), CityTime("Багдад", "Asia/Baghdad", "Азия"),
-    CityTime("Бейрут", "Asia/Beirut", "Азия"), CityTime("Джакарта", "Asia/Jakarta", "Азия"),
-    CityTime("Доха", "Asia/Qatar", "Азия"), CityTime("Ереван", "Asia/Yerevan", "Азия"),
-    CityTime("Кабул", "Asia/Kabul", "Азия"), CityTime("Карачи", "Asia/Karachi", "Азия"),
-    CityTime("Катманду", "Asia/Kathmandu", "Азия"), CityTime("Куала-Лумпур", "Asia/Kuala_Lumpur", "Азия"),
-    CityTime("Манила", "Asia/Manila", "Азия"), CityTime("Маскат", "Asia/Muscat", "Азия"),
-    CityTime("Омск", "Asia/Omsk", "Азия"), CityTime("Красноярск", "Asia/Krasnoyarsk", "Азия"),
-    CityTime("Иркутск", "Asia/Irkutsk", "Азия"), CityTime("Эр-Рияд", "Asia/Riyadh", "Азия"),
-    CityTime("Уфа", "Asia/Yekaterinburg", "Азия"), CityTime("Самара", "Europe/Samara", "Азия"),
-    CityTime("Челябинск", "Asia/Yekaterinburg", "Азия"), CityTime("Пермь", "Asia/Yekaterinburg", "Азия"),
-    CityTime("Хабаровск", "Asia/Vladivostok", "Азия"), CityTime("Якутск", "Asia/Yakutsk", "Азия"),
-    CityTime("Магадан", "Asia/Magadan", "Азия"),
-    CityTime("Гонолулу", "Pacific/Honolulu", "Америка"), CityTime("Лос-Анджелес", "America/Los_Angeles", "Америка"),
-    CityTime("Денвер", "America/Denver", "Америка"), CityTime("Чикаго", "America/Chicago", "Америка"),
-    CityTime("Нью-Йорк", "America/New_York", "Америка"), CityTime("Торонто", "America/Toronto", "Америка"),
-    CityTime("Мехико", "America/Mexico_City", "Америка"), CityTime("Сан-Паулу", "America/Sao_Paulo", "Америка"),
-    CityTime("Рио-де-Жанейро", "America/Sao_Paulo", "Америка"), CityTime("Буэнос-Айрес", "America/Argentina/Buenos_Aires", "Америка"),
-    CityTime("Сантьяго", "America/Santiago", "Америка"), CityTime("Анкоридж", "America/Anchorage", "Америка"),
-    CityTime("Богота", "America/Bogota", "Америка"), CityTime("Бостон", "America/New_York", "Америка"),
-    CityTime("Вашингтон", "America/New_York", "Америка"), CityTime("Ванкувер", "America/Vancouver", "Америка"),
-    CityTime("Гавана", "America/Havana", "Америка"), CityTime("Каракас", "America/Caracas", "Америка"),
-    CityTime("Лима", "America/Lima", "Америка"), CityTime("Майами", "America/New_York", "Америка"),
-    CityTime("Монреаль", "America/Toronto", "Америка"), CityTime("Панама", "America/Panama", "Америка"),
-    CityTime("Сан-Франциско", "America/Los_Angeles", "Америка"), CityTime("Сиэтл", "America/Los_Angeles", "Америка"),
-    CityTime("Филадельфия", "America/New_York", "Америка"), CityTime("Хьюстон", "America/Chicago", "Америка"),
-    CityTime("Даллас", "America/Chicago", "Америка"), CityTime("Сан-Диего", "America/Los_Angeles", "Америка"),
-    CityTime("Оттава", "America/Toronto", "Америка"), CityTime("Калгари", "America/Edmonton", "Америка"),
-    CityTime("Монтевидео", "America/Montevideo", "Америка"), CityTime("Кито", "America/Guayaquil", "Америка"),
-    CityTime("Каир", "Africa/Cairo", "Африка"), CityTime("Йоханнесбург", "Africa/Johannesburg", "Африка"),
-    CityTime("Найроби", "Africa/Nairobi", "Африка"), CityTime("Лагос", "Africa/Lagos", "Африка"),
-    CityTime("Касабланка", "Africa/Casablanca", "Африка"), CityTime("Аддис-Абеба", "Africa/Addis_Ababa", "Африка"),
-    CityTime("Алжир", "Africa/Algiers", "Африка"), CityTime("Аккра", "Africa/Accra", "Африка"),
-    CityTime("Дакар", "Africa/Dakar", "Африка"), CityTime("Киншаса", "Africa/Kinshasa", "Африка"),
-    CityTime("Луанда", "Africa/Luanda", "Африка"), CityTime("Мапуту", "Africa/Maputo", "Африка"),
-    CityTime("Рабат", "Africa/Casablanca", "Африка"), CityTime("Тунис", "Africa/Tunis", "Африка"),
-    CityTime("Хартум", "Africa/Khartoum", "Африка"), CityTime("Дар-эс-Салам", "Africa/Dar_es_Salaam", "Африка"),
-    CityTime("Сидней", "Australia/Sydney", "Австралия и Океания"), CityTime("Мельбурн", "Australia/Melbourne", "Австралия и Океания"),
-    CityTime("Перт", "Australia/Perth", "Австралия и Океания"), CityTime("Окленд", "Pacific/Auckland", "Австралия и Океания"),
-    CityTime("Сува", "Pacific/Fiji", "Австралия и Океания"), CityTime("Брисбен", "Australia/Brisbane", "Австралия и Океания"),
-    CityTime("Аделаида", "Australia/Cen. Australia", "Австралия и Океания"), CityTime("Веллингтон", "Pacific/Auckland", "Австралия и Океания"),
-    CityTime("Хобарт", "Australia/Hobart", "Австралия и Океания"), CityTime("Дарвин", "Australia/Darwin", "Австралия и Океания"),
-    CityTime("Порт-Морсби", "Pacific/Port_Moresby", "Австралия и Океания")
-)
 
 @Composable
 fun WorldClockScreen(
@@ -111,6 +41,9 @@ fun WorldClockScreen(
 
     var favorites by remember { mutableStateOf(prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()) }
     var searchQuery by remember { mutableStateOf("") }
+    // Путь по каталогу: континент (вкладка) → страна → область/республика → города
+    var selectedCountry by remember { mutableStateOf<String?>(null) }
+    var selectedArea by remember { mutableStateOf<String?>(null) }
 
     fun toggleFavorite(cityName: String) {
         val newFavs = if (favorites.contains(cityName)) favorites - cityName else favorites + cityName
@@ -141,21 +74,49 @@ fun WorldClockScreen(
     }
     val myCityName = mainCityName ?: timeZoneId?.substringAfterLast('/') ?: "системный"
 
-    val filteredCities = remember(selectedTabIndex, sortType, regions, currentTime, searchQuery, favorites, mainCityName) {
-        val regionCities = if (selectedTabIndex == 0) cities.filter { favorites.contains(it.name) }
-        else if (selectedTabIndex - 1 in baseRegions.indices) cities.filter { it.region == baseRegions[selectedTabIndex - 1] }
-        else emptyList()
+    val continent = if (selectedTabIndex > 0) baseRegions.getOrNull(selectedTabIndex - 1) else null
+    val continentCities = remember(continent) { continent?.let { c -> cities.filter { it.region == c } } ?: emptyList() }
+    val countries = remember(continent) { continentCities.map { it.country }.distinct().sorted() }
+    val countryCities = remember(continent, selectedCountry) {
+        selectedCountry?.let { country -> continentCities.filter { it.country == country } } ?: emptyList()
+    }
+    val areas = remember(countryCities) { countryCities.map { it.area }.distinct().sorted() }
+    // Если у страны одна область (например, город федерального значения) — не гоним пользователя через лишний список
+    val activeArea = when {
+        selectedCountry == null -> null
+        areas.size == 1 -> areas[0]
+        else -> selectedArea
+    }
 
-        val searched = if (searchQuery.isBlank()) regionCities else regionCities.filter { it.name.contains(searchQuery, ignoreCase = true) }
-
+    fun sortCities(list: List<CityTime>): List<CityTime> {
         val sorted = when (sortType) {
-            0 -> searched.sortedBy { it.name }
-            1 -> searched.sortedBy { it.timezone }
-            2 -> searched.sortedBy { TimeZone.getTimeZone(it.timezone).getOffset(currentTime) }
-            else -> searched
+            0 -> list.sortedBy { it.name }
+            1 -> list.sortedBy { it.timezone }
+            2 -> list.sortedBy { TimeZone.getTimeZone(it.timezone).getOffset(currentTime) }
+            else -> list
         }
+        return sorted.sortedByDescending { it.name == mainCityName }
+    }
 
-        sorted.sortedByDescending { it.name == mainCityName }
+    val trimmedQuery = searchQuery.trim()
+    val searchResults = remember(trimmedQuery, sortType, currentTime, mainCityName) {
+        if (trimmedQuery.isBlank()) emptyList()
+        else sortCities(
+            cities.filter {
+                it.name.contains(trimmedQuery, ignoreCase = true) ||
+                    it.country.contains(trimmedQuery, ignoreCase = true) ||
+                    it.area.contains(trimmedQuery, ignoreCase = true)
+            }
+        )
+    }
+
+    val areaCities = remember(selectedCountry, activeArea, sortType, currentTime, mainCityName) {
+        if (activeArea == null) emptyList()
+        else sortCities(countryCities.filter { it.area == activeArea })
+    }
+
+    val favoriteCities = remember(selectedTabIndex, sortType, currentTime, favorites, mainCityName) {
+        sortCities(cities.filter { favorites.contains(it.name) })
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -188,7 +149,34 @@ fun WorldClockScreen(
 
         ScrollableTabRow(selectedTabIndex = selectedTabIndex, edgePadding = 16.dp, modifier = Modifier.padding(vertical = 8.dp)) {
             regions.forEachIndexed { index, region ->
-                Tab(selected = selectedTabIndex == index, onClick = { selectedTabIndex = index }, text = { Text(region) })
+                Tab(
+                    selected = selectedTabIndex == index,
+                    onClick = {
+                        selectedTabIndex = index
+                        selectedCountry = null
+                        selectedArea = null
+                    },
+                    text = { Text(region) }
+                )
+            }
+        }
+
+        // Хлебные крошки: страна → область/республика
+        val countryCrumb = selectedCountry
+        val areaCrumb = selectedArea
+        if (trimmedQuery.isBlank() && continent != null && countryCrumb != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = {
+                    selectedCountry = null
+                    selectedArea = null
+                }) { Text(tr(countryCrumb)) }
+                if (areas.size > 1 && areaCrumb != null) {
+                    Text("/", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { selectedArea = null }) { Text(tr(areaCrumb)) }
+                }
             }
         }
 
@@ -197,75 +185,184 @@ fun WorldClockScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
-            if (filteredCities.isEmpty()) {
-                item {
-                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text(tr("Нет городов"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            when {
+                trimmedQuery.isNotBlank() -> {
+                    if (searchResults.isEmpty()) {
+                        item { EmptyCities() }
+                    } else {
+                        items(searchResults, key = { it.name }) { city ->
+                            CityRow(city, showCityContext = true, favorites, mainCityName,
+                                myTimeZone, currentTime, timePattern, timeLocale, showTimezoneName,
+                                onToggleFavorite = { toggleFavorite(city.name) }, onSetMain = { onMainCityChange(city.name) })
+                        }
                     }
                 }
-            } else {
-                items(filteredCities, key = { it.name }) { city ->
-                    val sdf = remember(timePattern, city.timezone) {
-                        SimpleDateFormat(timePattern, timeLocale).apply { timeZone = TimeZone.getTimeZone(city.timezone) }
+                selectedTabIndex == 0 -> {
+                    if (favoriteCities.isEmpty()) {
+                        item { EmptyCities() }
+                    } else {
+                        items(favoriteCities, key = { it.name }) { city ->
+                            CityRow(city, showCityContext = true, favorites, mainCityName,
+                                myTimeZone, currentTime, timePattern, timeLocale, showTimezoneName,
+                                onToggleFavorite = { toggleFavorite(city.name) }, onSetMain = { onMainCityChange(city.name) })
+                        }
                     }
-                    val isFav = favorites.contains(city.name)
-                    val isMain = city.name == mainCityName
-
-                    ElevatedCard(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.elevatedCardColors(
-                            containerColor = if (isMain) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                IconButton(onClick = { toggleFavorite(city.name) }) {
-                                    Icon(
-                                        imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                        contentDescription = tr("Избранное"),
-                                        tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-
-                                IconButton(onClick = { onMainCityChange(city.name) }) {
-                                    Icon(
-                                        imageVector = if (isMain) Icons.Filled.Home else Icons.Outlined.Home,
-                                        contentDescription = tr("Главный"),
-                                        tint = if (isMain) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                Column {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(tr(city.name), fontSize = 18.sp, fontWeight = if (isMain) FontWeight.Bold else FontWeight.Medium)
-                                        if (isMain) {
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(tr("(Главный)"), fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                    if (showTimezoneName) {
-                                        Text(city.timezone, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    val diffMinutes = (TimeZone.getTimeZone(city.timezone).getOffset(currentTime) - myTimeZone.getOffset(currentTime)) / 60000
-                                    if (!isMain && diffMinutes != 0) {
-                                        val sign = if (diffMinutes > 0) "+" else "−"
-                                        val absMinutes = Math.abs(diffMinutes)
-                                        val diffText = if (absMinutes % 60 == 0) "${absMinutes / 60} ч" else "${absMinutes} мин"
-                                        Text("$sign$diffText", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-
-                            Text(sdf.format(Date(currentTime)), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+                // Шаг 1: страны континента
+                selectedCountry == null -> {
+                    item {
+                        Text(
+                            tr("Выберите страну"),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                    items(countries, key = { it }) { country ->
+                        val count = continentCities.count { it.country == country }
+                        PickerRow(title = tr(country), subtitle = count.toString()) {
+                            selectedCountry = country
+                            selectedArea = null
+                        }
+                    }
+                }
+                // Шаг 2: области/республики страны
+                activeArea == null -> {
+                    item {
+                        Text(
+                            tr("Выберите регион"),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                    items(areas, key = { it }) { area ->
+                        val count = countryCities.count { it.area == area }
+                        PickerRow(title = tr(area), subtitle = count.toString()) { selectedArea = area }
+                    }
+                }
+                // Шаг 3: города выбранной области
+                else -> {
+                    if (areaCities.isEmpty()) {
+                        item { EmptyCities() }
+                    } else {
+                        items(areaCities, key = { it.name }) { city ->
+                            CityRow(city, showCityContext = false, favorites, mainCityName,
+                                myTimeZone, currentTime, timePattern, timeLocale, showTimezoneName,
+                                onToggleFavorite = { toggleFavorite(city.name) }, onSetMain = { onMainCityChange(city.name) })
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EmptyCities() {
+    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+        Text(tr("Нет городов"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun PickerRow(title: String, subtitle: String, onClick: () -> Unit) {
+    ElevatedCard(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = title, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text(text = subtitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+        }
+    }
+}
+
+@Composable
+private fun CityRow(
+    city: CityTime,
+    showCityContext: Boolean,
+    favorites: Set<String>,
+    mainCityName: String?,
+    myTimeZone: TimeZone,
+    currentTime: Long,
+    timePattern: String,
+    timeLocale: Locale,
+    showTimezoneName: Boolean,
+    onToggleFavorite: () -> Unit,
+    onSetMain: () -> Unit
+) {
+    val sdf = remember(timePattern, city.timezone) {
+        SimpleDateFormat(timePattern, timeLocale).apply { timeZone = TimeZone.getTimeZone(city.timezone) }
+    }
+    val isFav = favorites.contains(city.name)
+    val isMain = city.name == mainCityName
+
+    ElevatedCard(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = if (isMain) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                        contentDescription = tr("Избранное"),
+                        tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                IconButton(onClick = onSetMain) {
+                    Icon(
+                        imageVector = if (isMain) Icons.Filled.Home else Icons.Outlined.Home,
+                        contentDescription = tr("Главный"),
+                        tint = if (isMain) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr(city.name), fontSize = 18.sp, fontWeight = if (isMain) FontWeight.Bold else FontWeight.Medium)
+                        if (isMain) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr("(Главный)"), fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (showCityContext) {
+                        Text(
+                            "${tr(city.country)} · ${tr(city.area)}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (showTimezoneName) {
+                        Text(city.timezone, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val diffMinutes = (TimeZone.getTimeZone(city.timezone).getOffset(currentTime) - myTimeZone.getOffset(currentTime)) / 60000
+                    if (!isMain && diffMinutes != 0) {
+                        val sign = if (diffMinutes > 0) "+" else "−"
+                        val absMinutes = Math.abs(diffMinutes)
+                        val diffText = if (absMinutes % 60 == 0) "${absMinutes / 60} ч" else "${absMinutes} мин"
+                        Text("$sign$diffText", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            Text(sdf.format(Date(currentTime)), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         }
     }
 }

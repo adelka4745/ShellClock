@@ -101,12 +101,15 @@ class DeviceAgent(private val context: Context) {
     }
 
     fun camera(video: Boolean): DeviceResult {
-        val intent = if (video) {
-            Intent(MediaStore.ACTION_VIDEO_CAPTURE)
-        } else {
-            Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-        }
-        return launch(intent, trStatic(context, "Не найдено приложение камеры"))
+        val failure = trStatic(context, "Не найдено приложение камеры")
+        // Открываем полноценное приложение камеры, а не одноразовый съёмщик фото/видео
+        val fullIntent = Intent(
+            if (video) MediaStore.INTENT_ACTION_VIDEO_CAMERA else MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+        )
+        if (fullIntent.resolveActivity(context.packageManager) != null) return launch(fullIntent, failure)
+        val fallback = Intent(if (video) MediaStore.ACTION_VIDEO_CAPTURE else MediaStore.ACTION_IMAGE_CAPTURE)
+        if (fallback.resolveActivity(context.packageManager) != null) return launch(fallback, failure)
+        return DeviceResult.Unavailable(failure)
     }
 
     fun openApp(intent: AiIntent.OpenApp): DeviceResult {

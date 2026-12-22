@@ -1,6 +1,7 @@
 package com.sova.shellclock
 
 import android.content.Intent
+import android.os.Build
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.clickable
@@ -28,6 +29,8 @@ fun HelpScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isVr = remember { isVrHeadset(context) }
+    var showVrInfo by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -99,11 +102,12 @@ fun HelpScreen(
             item {
                 HelpButton(
                     title = tr("Информация о телефоне"),
-                    subtitle = tr("Версия Android, модель и т.д."),
+                    subtitle = if (isVr) Build.MODEL else tr("Версия Android, модель и т.д."),
                     icon = Icons.Default.PhoneAndroid,
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
-                    context.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+                    if (isVr) showVrInfo = true
+                    else context.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
                 }
             }
             item {
@@ -117,6 +121,23 @@ fun HelpScreen(
                 }
             }
         }
+    }
+
+    if (showVrInfo) {
+        AlertDialog(
+            onDismissRequest = { showVrInfo = false },
+            title = { Text(tr("Информация о телефоне")) },
+            text = {
+                Column {
+                    Text("${tr("Модель устройства")}: ${Build.MODEL}")
+                    Text("${tr("Версия ОС")}: ${Build.VERSION.RELEASE}")
+                    Text("${tr("Версия приложения")}: ${BuildConfig.VERSION_NAME}")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showVrInfo = false }) { Text(tr("Закрыть")) }
+            }
+        )
     }
 }
 

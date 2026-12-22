@@ -1,6 +1,9 @@
 package com.sova.shellclock
 
+import java.security.SecureRandom
+import java.util.Calendar
 import java.util.Locale
+import java.util.Random
 
 // Намерения ShellClock AI: новые команды (приложения, устройство, справка, small talk),
 // слэш-команды и справка для UI.
@@ -129,10 +132,139 @@ fun findAppTarget(text: String): String? {
     return cleaned.replaceFirstChar { it.titlecase(Locale.getDefault()) }
 }
 
+private val COLLECT_WORDS_COMMAND = Regex(
+    "(?i)^\\s*(?:(?:собери|собрать|соберите|выдели|выделить)\\s+слова(?:\\s+из)?(?:\\s+текста)?|(?:collect|extract)\\s+words(?:\\s+from)?(?:\\s+text)?)\\s*[:\\-—]?\\s*"
+)
+
+fun parseCollectWords(text: String): AiIntent.Fact? {
+    val match = COLLECT_WORDS_COMMAND.find(text) ?: return null
+    val body = text.substring(match.range.last + 1).trim()
+    if (body.isEmpty()) return AiIntent.Fact("Укажите текст: собери слова из текста: кот и собака. / Example: collect words from text: cat and dog")
+    val words = extractWords(body)
+    if (words.isEmpty()) return AiIntent.Fact("В тексте не нашлось слов.")
+    return AiIntent.Fact("Слов: ${words.size}. ${words.joinToString(", ")}")
+}
+
 fun parseOpenApp(text: String): AiIntent.OpenApp? {
     val title = findAppTarget(text) ?: return null
     val known = KNOWN_APPS.firstOrNull { (target, _) -> target.title == title }?.first
     return AiIntent.OpenApp(query = known?.name ?: title, packageHint = known?.packageHint)
+}
+
+// --- Новые быстрые промпты: жребий, пароль, проценты, подсчёт, Новый год, эхо ---
+
+private val RANDOM = Random()
+private val SECURE_RANDOM = SecureRandom()
+private const val PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_"
+
+private fun formatNumber(value: Double): String =
+    if (value == value.toLong().toDouble()) value.toLong().toString()
+    else String.format(Locale.US, "%.4f", value).trimEnd('0').trimEnd('.')
+
+fun generatePassword(length: Int = 16): String {
+    val size = length.coerceIn(6, 64)
+    return (1..size).map { PASSWORD_CHARS[SECURE_RANDOM.nextInt(PASSWORD_CHARS.length)] }.joinToString("")
+}
+
+private fun daysUntilNewYear(): Pair<Long, Int> {
+    val today = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }
+    val target = today.clone() as Calendar
+    target.set(Calendar.MONTH, Calendar.JANUARY)
+    target.set(Calendar.DAY_OF_MONTH, 1)
+    target.add(Calendar.YEAR, 1)
+    val days = (target.timeInMillis - today.timeInMillis) / 86_400_000L
+    return days to target.get(Calendar.YEAR)
+}
+
+fun parseFunPrompt(text: String): AiIntent.Fact? {
+    val norm = normalizeCommand(text)
+    if (norm.isBlank()) return null
+
+    if (Regex("""(подбрось|кинь|брось|бросить|подкинь|переверни)\s+монет|монетк|орел или решка|flip (a )?coin|coin flip|heads or tails|抛硬币|硬币""").containsMatchIn(norm)) {
+        val heads = RANDOM.nextBoolean()
+        return AiIntent.Fact(if (heads) "🪙 Монетка: Орёл! / Coin: Heads!" else "🪙 Монетка: Решка! / Coin: Tails!")
+    }
+
+    Regex("""(?:кинь|брось|бросить|подбрось|бросьте|roll)\s+(?:(\d+)\s+)?(?:кубик[\p{L}]*|кост[\p{L}]*|dice|die)""").find(norm)?.let { match ->
+        val count = (match.groupValues.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 10)
+        val rolls = (1..count).map { RANDOM.nextInt(6) + 1 }
+        val text = if (count == 1) "🎲 Кубик: ${rolls.first()}"
+        else "🎲 Кубики ($count): ${rolls.joinToString(" + ")} = ${rolls.sum()}"
+        return AiIntent.Fact(text)
+    }
+    if (norm.contains("掷骰子") || norm.contains("骰子")) {
+        return AiIntent.Fact("🎲 Кубик: ${RANDOM.nextInt(6) + 1}")
+    }
+
+    Regex("""(?:случайн[\p{L}]*|рандом[\p{L}]*)\s+числ[\p{L}]*(?:\s+(?:от|из)\s+(\d+)\s+(?:до|по)\s+(\d+))?|random number(?:\s+(?:from|between)\s+(\d+)\s+(?:to|and)\s+(\d+))?|随机数(?:\s*(\d+)\s*到\s*(\d+))?""").find(norm)?.let { match ->
+        val a = (match.groupValues[1].ifBlank { match.groupValues[3] }.ifBlank { match.groupValues[5] }).toIntOrNull() ?: 1
+        val b = (match.groupValues[2].ifBlank { match.groupValues[4] }.ifBlank { match.groupValues[6] }).toIntOrNull() ?: 100
+        val low = minOf(a, b)
+        val high = maxOf(a, b)
+        val value = low + RANDOM.nextInt(high - low + 1)
+        return AiIntent.Fact("🎲 Случайное число от $low до $high: $value")
+    }
+
+    Regex("""^(?:выбери|выберите|выбери случайно|случайный выбор|random pick|choose|pick)(?:\s+(?:из|из вариантов|между))?\s*[:\-—]?\s*(.+)$""", RegexOption.IGNORE_CASE).find(text.trim())?.let { match ->
+        val options = match.groupValues[1]
+            .split(Regex("""\s*(?:,|;|\|| или | or )\s*"""))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (options.size >= 2) {
+            return AiIntent.Fact("🎯 Выбор: ${options[RANDOM.nextInt(options.size)]}")
+        }
+    }
+
+    Regex("""(?:сгенерируй|сделай|придумай|создай|generate|create)\s+(?:мне\s+)?(?:надежн[\p{L}]*\s+|случайн[\p{L}]*\s+)?(?:пароль|password)(?:\s+(?:на|из|длиной|of)\s+)?(\d+)?""").find(norm)?.let { match ->
+        val length = match.groupValues[1].toIntOrNull() ?: 16
+        return AiIntent.Fact("🔐 Пароль (${length.coerceIn(6, 64)} символов): ${generatePassword(length)}")
+    }
+    Regex("""(?:пароль|password)\s+(\d+)""").find(norm)?.let { match ->
+        val length = match.groupValues[1].toIntOrNull() ?: 16
+        return AiIntent.Fact("🔐 Пароль (${length.coerceIn(6, 64)} символов): ${generatePassword(length)}")
+    }
+
+    Regex("""(\d+(?:[.,]\d+)?)\s*(?:%|процент[\p{L}]*|percent|per cent)\s*(?:от|of)\s*(\d+(?:[.,]\d+)?)""").find(norm)?.let { match ->
+        val percent = match.groupValues[1].replace(',', '.').toDoubleOrNull()
+        val number = match.groupValues[2].replace(',', '.').toDoubleOrNull()
+        if (percent != null && number != null) {
+            val result = percent * number / 100.0
+            return AiIntent.Fact("${formatNumber(percent)}% от ${formatNumber(number)} = ${formatNumber(result)}")
+        }
+    }
+
+    Regex("""(?:сколько\s+букв|how many letters)(?:\s+в\s+(?:слове|тексте)|\s+in(?:\s+the)?\s+word)?\s*[:\-—]?\s*(.+)$""").find(norm)?.let { match ->
+        val body = match.groupValues[1].trim()
+        if (body.isNotEmpty()) {
+            val letters = body.count { it.isLetter() }
+            return AiIntent.Fact("🔤 Букв: $letters")
+        }
+    }
+    Regex("""(?:сколько\s+слов|how many words)(?:\s+в\s+тексте|\s+in(?:\s+the)?\s+text)?\s*[:\-—]?\s*(.+)$""").find(norm)?.let { match ->
+        val body = match.groupValues[1].trim()
+        if (body.isNotEmpty()) {
+            val words = Regex("[\\p{L}\\p{N}]+").findAll(body).count()
+            return AiIntent.Fact("📝 Слов: $words")
+        }
+    }
+
+    if (Regex("""(сколько\s+(дней|день|суток)\s+до\s+нового\s+года|сколько\s+осталось\s+до\s+нового\s+года|days?\s+(until|till|to)\s+new\s+year|countdown\s+to\s+new\s+year|距新年还有几天)""").containsMatchIn(norm)) {
+        val (days, year) = daysUntilNewYear()
+        return AiIntent.Fact("🎄 До Нового года ($year): $days ${plural(days.toInt(), "день", "дня", "дней")}")
+    }
+    if (Regex("""(сколько\s+(дней|день|суток)\s+(до|осталось\s+до)\s+конца\s+года|days?\s+(until|till|to)\s+(the\s+)?end\s+of\s+(the\s+)?year)""").containsMatchIn(norm)) {
+        val (days, _) = daysUntilNewYear()
+        return AiIntent.Fact("📅 До конца года: $days ${plural(days.toInt(), "день", "дня", "дней")}")
+    }
+
+    Regex("""^(?:повтори|repeat)(?:\s+за\s+мной)?\s*[:\-—]?\s*(.+)$""", RegexOption.IGNORE_CASE).find(text.trim())?.let { match ->
+        val body = match.groupValues[1].trim()
+        if (body.isNotEmpty()) return AiIntent.Fact("🔁 $body")
+    }
+
+    return null
 }
 
 // --- Слэш-команды ---
@@ -187,7 +319,7 @@ fun parseSlashCommand(text: String): AiIntent? {
             ?: AiIntent.Fact("Укажите текст и язык: /translate на английский привет.")
         "/fact" -> {
             val match = findKnowledge(arg) ?: return AiIntent.Fact(KNOWLEDGE_UNCERTAIN_REPLY)
-            AiIntent.Fact(match.fact.detailed ?: match.fact.answer)
+            AiIntent.Fact(match.fact.detailed ?: match.fact.answer, match.fact)
         }
         "/note" -> AiIntent.OpenUtility("Заметки")
         "/open" -> {
@@ -300,6 +432,13 @@ private const val HELP_RU = """# 🤖 ShellClock AI — что я умею
 - «открой ютуб», «открой телеграм», «открой whatsapp»
 - «открой секундомер», «мировое время», «калькулятор»
 
+## Быстрые промпты
+- «подбрось монетку», «кинь кубик», «случайное число от 1 до 100»
+- «выбери из: пицца, суши, бургер»
+- «сгенерируй пароль на 16 символов»
+- «20% от 150», «сколько букв в слове привет», «сколько слов в тексте ...»
+- «сколько дней до Нового года», «повтори: текст»
+
 ## Слэш-команды
 - /help — эта справка
 - /code kotlin — пример кода
@@ -338,6 +477,13 @@ private const val HELP_EN = """# 🤖 ShellClock AI — what I can do
 ## Apps and tabs
 - "open youtube", "open telegram", "open whatsapp"
 - "open stopwatch", "world clock", "calculator"
+
+## Quick prompts
+- "flip a coin", "roll a dice", "random number from 1 to 100"
+- "choose from: pizza, sushi, burger"
+- "generate password 16"
+- "20% of 150", "how many letters in word hello", "how many words in text ..."
+- "days until new year", "repeat: text"
 
 ## Slash commands
 - /help - this help
@@ -550,9 +696,114 @@ fun main() {
     }
 }
 
-fun resolveLocalIntent(text: String, facts: List<Pair<String, String>> = DEFAULT_AI_FACTS): AiIntent? {
+private val CITY_ALIASES = mapOf(
+    "питер" to "Санкт-Петербург",
+    "петербург" to "Санкт-Петербург",
+    "спб" to "Санкт-Петербург",
+    "мск" to "Москва",
+    "дели" to "Нью-Дели",
+    "paris" to "Париж", "rome" to "Рим", "munich" to "Мюнхен", "vienna" to "Вена",
+    "warsaw" to "Варшава", "prague" to "Прага", "athens" to "Афины", "lisbon" to "Лиссабон",
+    "copenhagen" to "Копенгаген", "brussels" to "Брюссель", "hamburg" to "Гамбург",
+    "cologne" to "Кёльн", "nuremberg" to "Нюрнберг", "geneva" to "Женева",
+    "moscow" to "Москва", "st petersburg" to "Санкт-Петербург", "new york" to "Нью-Йорк",
+    "los angeles" to "Лос-Анджелес", "san francisco" to "Сан-Франциско", "mexico city" to "Мехико",
+    "buenos aires" to "Буэнос-Айрес", "rio de janeiro" to "Рио-де-Жанейро", "sao paulo" to "Сан-Паулу",
+    "tokyo" to "Токио", "osaka" to "Осака", "kyoto" to "Киото", "seoul" to "Сеул",
+    "beijing" to "Пекин", "shanghai" to "Шанхай", "hong kong" to "Гонконг",
+    "delhi" to "Нью-Дели", "new delhi" to "Нью-Дели", "mumbai" to "Мумбаи",
+    "cairo" to "Каир", "cape town" to "Кейптаун", "sydney" to "Сидней", "melbourne" to "Мельбурн",
+    "auckland" to "Окленд", "dubai" to "Дубай", "istanbul" to "Стамбул", "ankara" to "Анкара",
+    "tel aviv" to "Тель-Авив", "jerusalem" to "Иерусалим", "kiev" to "Киев", "kyiv" to "Киев",
+    "minsk" to "Минск", "almaty" to "Алматы", "astana" to "Астана", "tashkent" to "Ташкент",
+    "baku" to "Баку", "tbilisi" to "Тбилиси", "yerevan" to "Ереван"
+)
+
+private val CITY_QUERY_MARKERS = listOf(
+    "врем", "час", "пояс", "таймзон", "time", "uhr", "zeit", "heure", "hora", "ora ", "ore ",
+    "tempo", "時間", "saat", "zaman", "시간", "czas", "godzin", "stref", "сәгать", "вакыт",
+    "уакыт", "уақыт", "город", "city", "stadt", "ville", "ciudad", "citt", "cidade", "市",
+    "şehir", "도시", "miasto", "кала", "шәһәр", "информация", "где наход", "расскажи о",
+    "расскажи про", "сколько времени", "который час"
+)
+
+private fun transliterateRu(text: String): String {
+    val map = mapOf(
+        'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d", 'е' to "e", 'ё' to "e",
+        'ж' to "zh", 'з' to "z", 'и' to "i", 'й' to "i", 'к' to "k", 'л' to "l", 'м' to "m",
+        'н' to "n", 'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t", 'у' to "u",
+        'ф' to "f", 'х' to "h", 'ц' to "ts", 'ч' to "ch", 'ш' to "sh", 'щ' to "shch",
+        'ъ' to "", 'ы' to "y", 'ь' to "", 'э' to "e", 'ю' to "yu", 'я' to "ya"
+    )
+    return buildString {
+        text.lowercase().forEach { c -> append(map[c] ?: c) }
+    }
+}
+
+private val citySearchIndex: List<Pair<CityTime, Set<String>>> by lazy {
+    citiesList.map { city -> city to tokenize(city.name).toSet() }
+}
+
+private val cityLatinIndex: List<Pair<CityTime, Set<String>>> by lazy {
+    citiesList.map { city -> city to tokenize(city.name).map { transliterateRu(it) }.toSet() }
+}
+
+private fun containsPhrase(norm: String, phrase: String): Boolean {
+    var start = 0
+    while (true) {
+        val idx = norm.indexOf(phrase, start)
+        if (idx < 0) return false
+        val end = idx + phrase.length
+        val beforeOk = idx == 0 || !norm[idx - 1].isLetterOrDigit()
+        val afterOk = end == norm.length || !norm[end].isLetterOrDigit()
+        if (beforeOk && afterOk) return true
+        start = idx + 1
+    }
+}
+
+fun findCityByText(text: String): CityTime? {
+    val norm = normalizeCommand(text)
+    val tokens = tokenize(text).toSet()
+    if (tokens.isEmpty()) return null
+    for ((alias, cityName) in CITY_ALIASES) {
+        if (containsPhrase(norm, alias) || tokens.contains(alias)) {
+            citiesList.firstOrNull { it.name == cityName }?.let { return it }
+        }
+    }
+    var best: CityTime? = null
+    var bestTokenCount = Int.MAX_VALUE
+    for ((city, nameTokens) in citySearchIndex) {
+        if (nameTokens.isEmpty() || !nameTokens.all { it in tokens }) continue
+        if (nameTokens.size < bestTokenCount) {
+            best = city
+            bestTokenCount = nameTokens.size
+        }
+    }
+    if (best != null) return best
+    val latinTokens = tokens.map { it }.toSet()
+    for ((city, nameTokens) in cityLatinIndex) {
+        if (nameTokens.isEmpty() || !nameTokens.all { it in latinTokens }) continue
+        if (nameTokens.size < bestTokenCount) {
+            best = city
+            bestTokenCount = nameTokens.size
+        }
+    }
+    return best
+}
+
+fun findCityIntent(text: String): AiIntent.City? {
+    val norm = normalizeCommand(text)
+    if (norm.contains("столиц") || norm.contains("capital")) return null
+    if (CITY_QUERY_MARKERS.none { norm.contains(it) }) return null
+    val city = findCityByText(text) ?: return null
+    return AiIntent.City(city)
+}
+
+fun resolveLocalIntent(text: String, facts: List<Pair<String, String>> = DEFAULT_AI_FACTS, detailed: Boolean = false): AiIntent? {
     val trimmed = text.trim()
     if (trimmed.startsWith("/")) parseSlashCommand(trimmed)?.let { return it }
+    parseCollectWords(trimmed)?.let { return it }
+    parseFunPrompt(trimmed)?.let { return it }
 
     val norm = text.lowercase()
 
@@ -571,6 +822,8 @@ fun resolveLocalIntent(text: String, facts: List<Pair<String, String>> = DEFAULT
     evaluateExpression(text)?.let { return AiIntent.Arithmetic(text.trim(), it) }
     convertUnits(text)?.let { return AiIntent.Convert(it) }
     parseTranslation(text)?.let { return AiIntent.Translate(it) }
+
+    findCityIntent(text)?.let { return it }
 
     getAlphabetInfo(text)?.let { return AiIntent.Fact(it) }
 
@@ -591,8 +844,12 @@ fun resolveLocalIntent(text: String, facts: List<Pair<String, String>> = DEFAULT
     }
 
     findKnowledge(text)?.let { match ->
+        // Низкая уверенность — не повод отвечать случайным фактом (см. KNOWLEDGE_CONFIDENCE_THRESHOLD)
+        if (match.confidence < KNOWLEDGE_CONFIDENCE_THRESHOLD) return null
         if (tokens.any { it in setOf("сколько", "когда", "почему", "зачем", "где", "куда", "откуда") } && informativeTokens(tokens).size > 6) return null
-        return AiIntent.Fact(match.fact.answer)
+        // Режим «Подробно» из настроек ИИ или явная просьба «расскажи подробнее»
+        val useDetailed = detailed || asksForDetails(text)
+        return AiIntent.Fact(if (useDetailed) match.fact.detailed ?: match.fact.answer else match.fact.answer, match.fact)
     }
 
     findTab(text)?.let { return AiIntent.OpenScreen(it) }

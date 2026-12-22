@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -69,19 +68,18 @@ class FullAlarmActivity : ComponentActivity() {
                             startService(stopIntent)
                             finish()
                         },
-                        onSnooze = {
+                        onSnooze = { hour, minute, second ->
                             val stopIntent = Intent(this, AlarmService::class.java).apply {
                                 action = AlarmService.ACTION_STOP_ALARM
                             }
                             startService(stopIntent)
 
-                            val calendar = Calendar.getInstance().apply { add(Calendar.MINUTE, 10) }
                             val alarmManager = getSystemService(ALARM_SERVICE) as AlarmManager
                             val snoozeAlarm = AlarmItem(
                                 id = (0..100000).random(),
-                                hour = calendar.get(Calendar.HOUR_OF_DAY),
-                                minute = calendar.get(Calendar.MINUTE),
-                                second = calendar.get(Calendar.SECOND),
+                                hour = hour,
+                                minute = minute,
+                                second = second,
                                 isEnabled = true
                             )
                             setSystemAlarm(this, alarmManager, snoozeAlarm)
@@ -95,7 +93,8 @@ class FullAlarmActivity : ComponentActivity() {
 }
 
 @Composable
-private fun FullAlarmScreen(onStop: () -> Unit, onSnooze: () -> Unit) {
+private fun FullAlarmScreen(onStop: () -> Unit, onSnooze: (Int, Int, Int) -> Unit) {
+    var showSnoozePicker by remember { mutableStateOf(false) }
     var currentTime by remember { mutableStateOf(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())) }
 
     LaunchedEffect(Unit) {
@@ -185,7 +184,7 @@ private fun FullAlarmScreen(onStop: () -> Unit, onSnooze: () -> Unit) {
             }
 
             OutlinedButton(
-                onClick = onSnooze,
+                onClick = { showSnoozePicker = true },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
@@ -193,8 +192,19 @@ private fun FullAlarmScreen(onStop: () -> Unit, onSnooze: () -> Unit) {
             ) {
                 Icon(Icons.Default.Snooze, contentDescription = null, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Отложить на 10 минут", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Отложить", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         }
+    }
+
+    if (showSnoozePicker) {
+        AlarmPickerDialog(
+            scaleMultiplier = 1f,
+            onDismiss = { showSnoozePicker = false },
+            onTimeSelected = { hour, minute, second ->
+                showSnoozePicker = false
+                onSnooze(hour, minute, second)
+            }
+        )
     }
 }

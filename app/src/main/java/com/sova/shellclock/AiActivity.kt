@@ -32,6 +32,7 @@ class AiActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AiLocalizedKeys.install(this)
         enableEdgeToEdge()
         val sharedPreferences = getSharedPreferences("shellclock_prefs", MODE_PRIVATE)
 

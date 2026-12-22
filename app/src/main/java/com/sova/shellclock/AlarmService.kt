@@ -6,12 +6,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 
 class AlarmService : Service() {
@@ -19,6 +23,14 @@ class AlarmService : Service() {
 
     companion object {
         const val ACTION_STOP_ALARM = "com.sova.shellclock.ACTION_STOP_ALARM"
+        private const val TAG = "AlarmService"
+
+        fun canShowFullScreenAlarm(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+                context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+        fun fullScreenSettingsIntent(context: Context): Intent =
+            Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))
     }
 
     override fun onCreate() {
@@ -74,9 +86,14 @@ class AlarmService : Service() {
         startForeground(1001, notification)
 
         // Запуск полноэкранной Activity
+        if (!canShowFullScreenAlarm(this)) {
+            Log.w(TAG, "Нет разрешения на полноэкранные уведомления: будильник покажется только уведомлением")
+        }
         try {
             startActivity(fullAlarmIntent)
-        } catch (e: Exception) { }
+        } catch (e: Exception) {
+            Log.w(TAG, "Полноэкранный будильник не открылся, остаётся уведомление", e)
+        }
 
         val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -95,7 +112,9 @@ class AlarmService : Service() {
                 }
             }
             ringtone?.play()
-        } catch (e: Exception) { }
+        } catch (e: Exception) {
+            Log.w(TAG, "Не удалось воспроизвести мелодию будильника", e)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -112,7 +131,9 @@ class AlarmService : Service() {
         super.onDestroy()
         try {
             ringtone?.stop()
-        } catch (e: Exception) { }
+        } catch (e: Exception) {
+            Log.w(TAG, "Не удалось остановить мелодию будильника", e)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? {

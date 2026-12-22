@@ -13,8 +13,8 @@ android {
         applicationId = "com.sova.shellclock"
         minSdk = 26
         targetSdk = 37
-        versionCode = 14
-        versionName = "8"
+        versionCode = 16
+        versionName = "10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

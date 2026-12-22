@@ -350,6 +350,28 @@ class AiCoreTest {
     }
 
     @Test
+    fun localizedKeysExtendKnowledge() {
+        val extra = mutableMapOf<Int, MutableList<String>>()
+        AiLocalizedKeys.parse("7\tLichtgeschwindigkeit|vitesse de la lumière\n11\tSonne\n", extra)
+        val keys = extra.mapValues { it.value.toList() }
+        assertTrue(findKnowledge("Was ist die Lichtgeschwindigkeit?", extraKeys = keys)!!.fact.answer.contains("299"))
+        assertTrue(findKnowledge("vitesse de la lumière", extraKeys = keys)!!.fact.answer.contains("299"))
+        assertTrue(findKnowledge("Sonne", extraKeys = keys)!!.fact.answer.contains("Солнце"))
+    }
+
+    @Test
+    fun japanesePartialHanMatches() {
+        val localFacts = listOf(AiFact(listOf("光の速度"), "299 792 458 м/с"))
+        assertTrue(findKnowledge("光速", localFacts)!!.fact.answer.contains("299"))
+    }
+
+    @Test
+    fun englishPluralsAreStemmed() {
+        val localFacts = listOf(AiFact(listOf("solar system planet"), "8 планет"))
+        assertTrue(findKnowledge("solar system planets", localFacts)!!.fact.answer.contains("8"))
+    }
+
+    @Test
     fun exactKeyHasFullConfidence() {
         val match = findKnowledge("скорость света")!!
         assertEquals(1.0, match.confidence, 0.0001)
@@ -561,5 +583,69 @@ class AiCoreTest {
         assertTrue(en.contains("Flashlight"))
         assertTrue(zh.contains("手电筒"))
         assertEquals(ru, buildHelpText("de"))
+    }
+
+    // --- Города ---
+
+    @Test
+    fun cityIntentFindsCitiesInDifferentLanguages() {
+        assertEquals("Москва", findCityIntent("время в Москве")?.city?.name)
+        assertEquals("Казань", findCityIntent("который час в Казани")?.city?.name)
+        assertEquals("Берлин", findCityIntent("time in Berlin")?.city?.name)
+        assertEquals("Париж", findCityIntent("heure à Paris")?.city?.name)
+        assertEquals("Нью-Йорк", findCityIntent("what time is it in New York")?.city?.name)
+        assertNull(findCityIntent("столица Германии"))
+    }
+
+    @Test
+    fun describeCityContainsTimeAndZone() {
+        val berlin = citiesList.first { it.name == "Берлин" }
+        val text = describeCity(berlin)
+        assertTrue(text.contains("Берлин"))
+        assertTrue(text.contains("Германия"))
+        assertTrue(text.contains("Europe/Berlin"))
+    }
+
+    // --- Новые быстрые промпты ---
+
+    @Test
+    fun newFunPromptsWork() {
+        assertTrue(resolveLocalIntent("подбрось монетку") is AiIntent.Fact)
+        assertTrue(resolveLocalIntent("кинь кубик") is AiIntent.Fact)
+        val number = resolveLocalIntent("случайное число от 1 до 5") as AiIntent.Fact
+        assertTrue(number.answer.contains("от 1 до 5"))
+
+        val percent = resolveLocalIntent("20% от 150") as AiIntent.Fact
+        assertTrue(percent.answer.contains("30"))
+
+        val password = resolveLocalIntent("сгенерируй пароль на 20 символов") as AiIntent.Fact
+        assertEquals(20, password.answer.substringAfter(": ").trim().length)
+
+        val letters = resolveLocalIntent("сколько букв в слове привет") as AiIntent.Fact
+        assertTrue(letters.answer.contains("6"))
+        val words = resolveLocalIntent("сколько слов в тексте кот и собака") as AiIntent.Fact
+        assertTrue(words.answer.contains("3"))
+
+        val choice = resolveLocalIntent("выбери из: пицца, суши, бургер") as AiIntent.Fact
+        assertTrue(listOf("пицца", "суши", "бургер").any { choice.answer.contains(it) })
+
+        val echo = resolveLocalIntent("повтори: привет мир") as AiIntent.Fact
+        assertTrue(echo.answer.contains("привет мир"))
+
+        val newYear = resolveLocalIntent("сколько дней до нового года") as AiIntent.Fact
+        assertTrue(newYear.answer.contains("Нового года"))
+    }
+
+    @Test
+    fun repliesUseInputLanguage() {
+        assertEquals("en", detectTextLanguage("hello"))
+        assertEquals("ru", detectTextLanguage("привет"))
+        assertEquals("zh", detectTextLanguage("你好"))
+        assertEquals("ja", detectTextLanguage("こんにちは"))
+        assertEquals("tt", detectTextLanguage("сәлам"))
+        assertTrue(aiGreetingReply("en").contains("Hello"))
+        assertTrue(aiGreetingReply("en").contains("{ai}"))
+        assertTrue(aiThanksReply("en").contains("welcome"))
+        assertTrue(aiFarewellReply("en").contains("Goodbye"))
     }
 }

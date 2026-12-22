@@ -139,15 +139,29 @@ fun AlarmScreen(scaleMultiplier: Float) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp, bottom = 16.dp),
+                    .padding(top = 16.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = tr("Будильник"),
-                    fontSize = (28 * scaleMultiplier).sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = tr("Будильник"),
+                        fontSize = (28 * scaleMultiplier).sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "VR",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            fontSize = (13 * scaleMultiplier).sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
 
                 // Кнопки импорта/экспорта в верхней панели
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -158,6 +172,21 @@ fun AlarmScreen(scaleMultiplier: Float) {
                         Icon(Icons.Default.FileDownload, contentDescription = tr("Импорт"))
                     }
                 }
+            }
+
+            val isVr = remember { isVrHeadset(context) }
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+            ) {
+                Text(
+                    text = if (isVr) "${tr("VR-режим")}: ${Build.MODEL} — ${tr("Интерфейс адаптирован для VR-шлема")}"
+                    else tr("Будильники работают в VR-шлемах Quest и Pico"),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    fontSize = (13 * scaleMultiplier).sp
+                )
             }
 
             if (alarms.isEmpty()) {

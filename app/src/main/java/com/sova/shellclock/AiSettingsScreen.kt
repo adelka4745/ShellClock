@@ -28,14 +28,9 @@ import java.io.File
 
 // Хранилище настроек ИИ. Отдельный файл, чтобы сброс общих настроек приложения их не задевал.
 const val AI_PREFS = "ai_prefs"
-const val AI_KEY_DETAILED_ANSWERS = "ai_detailed_answers"
 const val AI_KEY_SPEAK_REPLIES = "ai_speak_replies"
 const val AI_KEY_CONFIRM_DEVICE_ACTIONS = "ai_confirm_device_actions"
 const val AI_KEY_SAVE_HISTORY = "ai_save_history"
-
-// Режим ответов: false — кратко, true — подробно.
-fun isAiDetailedAnswers(context: Context): Boolean =
-    context.getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE).getBoolean(AI_KEY_DETAILED_ANSWERS, false)
 
 fun isAiSpeakReplies(context: Context): Boolean =
     context.getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE).getBoolean(AI_KEY_SPEAK_REPLIES, false)
@@ -53,7 +48,6 @@ fun AiSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE) }
 
-    var detailed by remember { mutableStateOf(prefs.getBoolean(AI_KEY_DETAILED_ANSWERS, false)) }
     var speak by remember { mutableStateOf(prefs.getBoolean(AI_KEY_SPEAK_REPLIES, false)) }
     var confirmActions by remember { mutableStateOf(prefs.getBoolean(AI_KEY_CONFIRM_DEVICE_ACTIONS, true)) }
     var saveHistory by remember { mutableStateOf(prefs.getBoolean(AI_KEY_SAVE_HISTORY, true)) }
@@ -106,28 +100,6 @@ fun AiSettingsScreen(onBack: () -> Unit) {
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Режим ответов
-            SettingsCard(title = tr("Режим ответов")) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !detailed,
-                        onClick = { detailed = false; setFlag(AI_KEY_DETAILED_ANSWERS, false) },
-                        label = { Text(tr("Кратко")) }
-                    )
-                    FilterChip(
-                        selected = detailed,
-                        onClick = { detailed = true; setFlag(AI_KEY_DETAILED_ANSWERS, true) },
-                        label = { Text(tr("Подробно")) }
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    tr("Подробный режим добавляет к ответам базы знаний дополнительные детали."),
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
             // Переключатели
             SwitchRow(
                 title = tr("Озвучивать ответы"),
@@ -280,7 +252,6 @@ fun AiSettingsScreen(onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     prefs.edit().clear().apply()
-                    detailed = false
                     speak = false
                     confirmActions = true
                     saveHistory = true

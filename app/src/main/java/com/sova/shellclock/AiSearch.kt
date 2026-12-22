@@ -13,6 +13,10 @@ private val HAN_CHAR = Regex("[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]")
 
 private fun isHan(word: String): Boolean = HAN_CHAR.containsMatchIn(word)
 
+private fun isHanChar(c: Char): Boolean = c in '\u3400'..'\u4DBF' || c in '\u4E00'..'\u9FFF' || c in '\uF900'..'\uFAFF'
+
+private fun hanOnly(text: String): String = text.filter(::isHanChar)
+
 private fun levenshtein(left: String, right: String, limit: Int): Int {
     if (left == right) return 0
     if (kotlin.math.abs(left.length - right.length) > limit) return limit + 1
@@ -41,11 +45,15 @@ private fun maxTypos(word: String): Int = when {
     else -> 0
 }
 
-private class KnowledgeIndex(val source: List<AiFact>) {
-    val tokenKeys: List<List<Set<String>>> = source.map { fact -> fact.keys.map { informativeTokens(tokenize(it)) } }
-    private val hanKeys: List<List<List<String>>> = source.map { fact ->
-        fact.keys.map { key -> normalizeCommand(key).split(" ").filter { it.isNotBlank() } }
+private class KnowledgeIndex(val source: List<AiFact>, extraKeys: Map<Int, List<String>> = emptyMap()) {
+    // Ключи факта на других языках (assets/ai_answers/keys) добавляются к родным ключам из AiKnowledge
+    val allKeys: List<List<String>> = source.mapIndexed { index, fact -> fact.keys + extraKeys[index].orEmpty() }
+    val tokenKeys: List<List<Set<String>>> = allKeys.map { keys -> keys.map { informativeTokens(tokenize(it)) } }
+    private val hanKeys: List<List<List<String>>> = allKeys.map { keys ->
+        keys.map { key -> normalizeCommand(key).split(" ").filter { it.isNotBlank() } }
     }
+
+    fun keysOf(factIndex: Int): List<String> = allKeys[factIndex]
 
     val documentFrequency: Map<String, Int> = buildMap {
         tokenKeys.forEach { keySets ->
@@ -60,19 +68,34 @@ private class KnowledgeIndex(val source: List<AiFact>) {
     fun hanKeyContains(index: Int, text: String): String? {
         val haystack = hanKeys[index]
         val subject = HAN_QUESTION_WORDS.fold(text) { acc, word -> acc.replace(word, " ") }.trim()
+        val subjectHan = hanOnly(subject)
         for ((keyIndex, parts) in haystack.withIndex()) {
             val match = parts.any { part ->
                 if (!isHan(part) || part.length < 2) false
                 else if (subject.length >= 2 && text.contains(part)) true
-                else part == subject
+                else if (part == subject) true
+                else {
+                    val partHan = hanOnly(part)
+                    partHan.length >= 2 && subjectHan.length >= 2 &&
+                        (subjectHan.contains(partHan) || partHan.contains(subjectHan))
+                }
             }
-            if (match) return source[index].keys[keyIndex]
+            if (match) return allKeys[index][keyIndex]
         }
         return null
     }
 }
 
-private val knowledgeIndex: KnowledgeIndex by lazy { KnowledgeIndex(AI_KNOWLEDGE) }
+private var cachedKnowledgeIndex: Pair<Map<Int, List<String>>, KnowledgeIndex>? = null
+
+private fun knowledgeIndexFor(facts: List<AiFact>, extraKeys: Map<Int, List<String>>): KnowledgeIndex {
+    if (facts !== AI_KNOWLEDGE) return KnowledgeIndex(facts, extraKeys)
+    val cached = cachedKnowledgeIndex
+    if (cached != null && cached.first === extraKeys) return cached.second
+    val built = KnowledgeIndex(facts, extraKeys)
+    cachedKnowledgeIndex = extraKeys to built
+    return built
+}
 
 private fun bm25(queryTokens: Set<String>, documentTokens: Set<String>, index: KnowledgeIndex): Double {
     if (queryTokens.isEmpty() || documentTokens.isEmpty()) return 0.0
@@ -156,18 +179,20 @@ private fun queryMatchesKey(normalized: String, key: String): Boolean {
 /** Лучшее совпадение с уровнем уверенности или null, если ничего не найдено. */
 fun findKnowledge(
     query: String,
-    facts: List<AiFact> = AI_KNOWLEDGE
+    facts: List<AiFact> = AI_KNOWLEDGE,
+    extraKeys: Map<Int, List<String>> = if (facts === AI_KNOWLEDGE) AiLocalizedKeys.current() else emptyMap()
 ): AiFactMatch? {
     val tokens = tokenize(query)
     val queryTokens = informativeTokens(tokens)
     val normalized = normalizeCommand(query)
     if (queryTokens.isEmpty() && !isHan(normalized) || normalized.length < 2) return null
 
-    val index = if (facts === AI_KNOWLEDGE) knowledgeIndex else KnowledgeIndex(facts)
+    val index = knowledgeIndexFor(facts, extraKeys)
 
     // 1) точный ключ
-    for (fact in facts) {
-        for (key in fact.keys) {
+    for (factIndex in facts.indices) {
+        val fact = facts[factIndex]
+        for (key in index.keysOf(factIndex)) {
             if (normalizeCommand(key) == normalized) {
                 return AiFactMatch(fact, 1.0, key)
             }
@@ -176,8 +201,9 @@ fun findKnowledge(
 
     // 2) иероглифический вопрос: «什么是光速» ищет по ключу «光速»
     if (isHan(normalized)) {
-        for (fact in facts) {
-            val key = fact.keys.firstOrNull { queryMatchesKey(normalized, it) } ?: continue
+        for (factIndex in facts.indices) {
+            val fact = facts[factIndex]
+            val key = index.keysOf(factIndex).firstOrNull { queryMatchesKey(normalized, it) } ?: continue
             return AiFactMatch(fact, 1.0, key)
         }
     }
@@ -194,7 +220,7 @@ fun findKnowledge(
     var best: AiFactMatch? = null
     var bestScore = 0.0
     for (factIndex in facts.indices) {
-        for (keyIndex in facts[factIndex].keys.indices) {
+        for (keyIndex in index.keysOf(factIndex).indices) {
             val score = keyScore(queryTokens, keyIndex, factIndex, index)
             if (score > bestScore) {
                 val keyTokens = index.tokenKeys[factIndex][keyIndex]
@@ -202,7 +228,7 @@ fun findKnowledge(
                 val confidence = if (exactTokens) keyConfidence(queryTokens, keyTokens, exact = false)
                 else (score / 20.0).coerceIn(0.0, 0.5)
                 bestScore = score
-                best = AiFactMatch(facts[factIndex], confidence, facts[factIndex].keys[keyIndex])
+                best = AiFactMatch(facts[factIndex], confidence, index.keysOf(factIndex)[keyIndex])
             }
         }
     }
@@ -239,6 +265,10 @@ const val KNOWLEDGE_UNCERTAIN_REPLY =
 
 fun asksForDetails(query: String): Boolean {
     val normalized = normalizeCommand(query)
-    return listOf("подробн", "подробнее", "детальн", "расскажи больше", "more details", "in detail", "详细", "толыграк")
-        .any { normalized.contains(it) }
+    return listOf(
+        "подробн", "подробнее", "детальн", "расскажи больше", "more details", "in detail",
+        "详细", "толыграк", "mehr details", "ausführlich", "plus de détails", "en détail",
+        "más detalles", "en detalle", "più dettagli", "in dettaglio", "mais detalhes",
+        "em detalhe", "詳しく", "자세히", "daha fazla", "ayrıntılı", "szczegóły", "szczegółowo"
+    ).any { normalized.contains(it) }
 }

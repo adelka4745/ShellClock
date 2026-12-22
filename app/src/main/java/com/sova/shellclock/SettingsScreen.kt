@@ -1,11 +1,12 @@
 package com.sova.shellclock
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import kotlin.math.roundToInt
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -14,6 +15,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sova.shellclock.ui.theme.schemeFor
+import androidx.compose.ui.graphics.luminance
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,13 +46,15 @@ fun SettingsScreen(
     onSettingsChange: (AppSettings) -> Unit,
     onBack: () -> Unit,
     onOpenDeveloperMode: () -> Unit,
+    onOpenLicense: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val safe = remember(settings) { settings.normalized() }
     val scale = safe.sizeMultiplier
     val context = LocalContext.current
 
-    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var tabIndex by rememberSaveable { mutableIntStateOf(if (isVrHeadset(context)) 3 else 0) }
+    var aboutScrollPending by rememberSaveable { mutableStateOf(isVrHeadset(context)) }
     var showResetAllDialog by remember { mutableStateOf(false) }
     var showImportError by remember { mutableStateOf(false) }
 
@@ -142,7 +148,7 @@ fun SettingsScreen(
                 when (tabIndex) {
                     0 -> AppearanceTab(safe, scale, ::update)
                     1 -> TimeTab(safe, scale, ::update)
-                    2 -> CitiesTab(safe, scale, ::update, onResetAll = { showResetAllDialog = true })
+                    2 -> CitiesTab(safe, scale, ::update)
                     3 -> DataTab(
                         settings = safe,
                         scale = scale,
@@ -150,13 +156,13 @@ fun SettingsScreen(
                         appVersion = BuildConfig.VERSION_NAME,
                         onExport = { exportLauncher.launch("my_backup.scs") },
                         onImport = { importLauncher.launch(arrayOf("text/plain", "*/*")) },
-                        onOpenLicense = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/adelka4745/ShellClock/blob/master/LICENSE"))
-                            context.startActivity(intent)
-                        },
+                        onOpenLicense = onOpenLicense,
                         onOpenDeveloperMode = onOpenDeveloperMode,
                         onDeveloperActivated = { snackbarMessage = devActivatedMessage },
-                        onCountUpdate = { remaining -> snackbarMessage = "$remainingPrefix $remaining $remainingSuffix" }
+                        onCountUpdate = { remaining -> snackbarMessage = "$remainingPrefix $remaining $remainingSuffix" },
+                        scrollToAbout = aboutScrollPending,
+                        onAboutScrolled = { aboutScrollPending = false },
+                        onResetAll = { showResetAllDialog = true }
                     )
                 }
             }
@@ -200,8 +206,25 @@ private fun AppearanceTab(settings: AppSettings, scale: Float, update: ((AppSett
     var red by remember { mutableFloatStateOf(1f) }
     var green by remember { mutableFloatStateOf(0.5f) }
     var blue by remember { mutableFloatStateOf(0.5f) }
+    var vrInterface by remember { mutableStateOf(!prefs.getBoolean("vr_force_phone_ui", false)) }
 
     SettingsLazyList(scale) {
+        if (isVrHeadset(context)) {
+            item { SectionHeader(tr("VR-режим"), scale) }
+            item {
+                SwitchRow(
+                    title = tr("VR-режим"),
+                    subtitle = tr("Интерфейс адаптирован для VR-шлема"),
+                    checked = vrInterface,
+                    scale = scale,
+                    onCheckedChange = { checked ->
+                        vrInterface = checked
+                        prefs.edit().putBoolean("vr_force_phone_ui", !checked).apply()
+                        (context as? android.app.Activity)?.recreate()
+                    }
+                )
+            }
+        }
         item { SectionHeader(tr("Язык интерфейса"), scale) }
         item {
             Column(
@@ -215,33 +238,18 @@ private fun AppearanceTab(settings: AppSettings, scale: Float, update: ((AppSett
                     )
                     Text(text = tr("Авто (по языку системы)"), fontSize = (15 * scale).sp)
                 }
-                Row(modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = "ru") } }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = settings.appLanguage == "ru",
-                        onClick = { update { it.copy(appLanguage = "ru") } }
-                    )
-                    Text(text = "Русский", fontSize = (15 * scale).sp)
-                }
-                Row(modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = "en") } }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = settings.appLanguage == "en",
-                        onClick = { update { it.copy(appLanguage = "en") } }
-                    )
-                    Text(text = "English", fontSize = (15 * scale).sp)
-                }
-                Row(modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = "tt") } }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = settings.appLanguage == "tt",
-                        onClick = { update { it.copy(appLanguage = "tt") } }
-                    )
-                    Text(text = "Татарча", fontSize = (15 * scale).sp)
-                }
-                Row(modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = "zh") } }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(
-                        selected = settings.appLanguage == "zh",
-                        onClick = { update { it.copy(appLanguage = "zh") } }
-                    )
-                    Text(text = "中文 (简体)", fontSize = (15 * scale).sp)
+                APP_LANGUAGES.forEach { language ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { update { it.copy(appLanguage = language.code) } },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = settings.appLanguage == language.code,
+                            onClick = { update { it.copy(appLanguage = language.code) } }
+                        )
+                        Text(text = language.nativeName, fontSize = (15 * scale).sp, modifier = Modifier.weight(1f))
+                        Text(text = language.flag, fontSize = 22.sp)
+                    }
                 }
             }
         }
@@ -256,8 +264,18 @@ private fun AppearanceTab(settings: AppSettings, scale: Float, update: ((AppSett
         }
 
         item { SectionHeader(tr("Тема оформления"), scale) }
-        items(ThemeStyle.entries.toList()) { style ->
-            RadioRow(settings.themeStyle == style, tr(style.label), scale, preview = { ThemePreview(style) }) { update { it.copy(themeStyle = style) } }
+        items(sortedThemeStyles) { style ->
+            RadioRow(settings.dayTheme == style, tr(style.label), scale, leading = { ThemePreview(style) }) { update { it.copy(themeStyle = style, dayTheme = style, autoThemeEnabled = false) } }
+        }
+
+        item { SwitchRow(tr("Автосмена темы по времени"), tr("Тема меняется по времени суток"), settings.autoThemeEnabled, scale) { v -> update { it.copy(autoThemeEnabled = v, themeStyle = it.dayTheme) } } }
+        if (settings.autoThemeEnabled) {
+            item { HourRow(tr("День начинается в"), settings.dayStartHour, scale) { h -> update { it.copy(dayStartHour = h) } } }
+            item { HourRow(tr("Ночь начинается в"), settings.nightStartHour, scale) { h -> update { it.copy(nightStartHour = h) } } }
+            item { SectionHeader(tr("Ночная тема"), scale) }
+            items(sortedThemeStyles) { style ->
+                RadioRow(settings.nightTheme == style, tr(style.label), scale, leading = { ThemePreview(style) }) { update { it.copy(nightTheme = style) } }
+            }
         }
 
         item { SectionHeader(tr("Свой цвет акцента (RGB)"), scale) }
@@ -308,6 +326,7 @@ private fun AppearanceTab(settings: AppSettings, scale: Float, update: ((AppSett
                 modifier = Modifier.fillMaxWidth()
             )
         }
+
     }
 }
 
@@ -330,34 +349,97 @@ private fun TimeTab(settings: AppSettings, scale: Float, update: ((AppSettings) 
         }
 
         item { SectionHeader(tr("Элементы"), scale) }
-        item { SwitchRow(tr("Показывать секунды"), tr("Показывать секунды"), settings.showSeconds, scale) { v -> update { it.copy(showSeconds = v) } } }
-        item { SwitchRow(tr("Дата под часами"), tr("Показывать дату"), settings.showDateUnderClock, scale) { v -> update { it.copy(showDateUnderClock = v) } } }
+        item { SwitchRow(tr("Показывать секунды"), "", settings.showSeconds, scale) { v -> update { it.copy(showSeconds = v) } } }
+        item { SwitchRow(tr("Дата под часами"), "", settings.showDateUnderClock, scale) { v -> update { it.copy(showDateUnderClock = v) } } }
         item { SwitchRow(tr("Часовой пояс"), tr("Показывать название"), settings.showTimezoneName, scale) { v -> update { it.copy(showTimezoneName = v) } } }
     }
 }
 
 @Composable
-private fun CitiesTab(settings: AppSettings, scale: Float, onUpdate: ((AppSettings) -> AppSettings) -> Unit, onResetAll: () -> Unit) {
+private fun CitiesTab(settings: AppSettings, scale: Float, onUpdate: ((AppSettings) -> AppSettings) -> Unit) {
+    var showCityPicker by remember { mutableStateOf(false) }
     SettingsLazyList(scale) {
+        item { SectionHeader(tr("Главный город"), scale) }
+        item {
+            OutlinedButton(onClick = { showCityPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Public, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                val cityLabel = settings.mainCityName?.let { tr("Выбрать город") + ": " + tr(it) } ?: tr("Выбрать город")
+                Text(text = cityLabel, fontSize = (15 * scale).sp)
+            }
+        }
         item { SectionHeader(tr("Сортировка"), scale) }
         items(SortType.entries.toList()) { s ->
             RadioRow(settings.sortType == s, tr(s.label), scale) { onUpdate { it.copy(sortType = s) } }
         }
 
         item { SectionHeader(tr("Отображение"), scale) }
-        item { SwitchRow(tr("Скрывать пустые регионы"), tr("Отображение"), settings.hideEmptyRegions, scale) { v -> onUpdate { it.copy(hideEmptyRegions = v) } } }
+        item { SwitchRow(tr("Скрывать пустые регионы"), "", settings.hideEmptyRegions, scale) { v -> onUpdate { it.copy(hideEmptyRegions = v) } } }
 
-        item { SectionHeader(tr("Сброс настроек"), scale) }
-        item {
-            Button(
-                onClick = onResetAll,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
-            ) {
-                Text(text = tr("Сбросить все настройки"), fontSize = (16 * scale).sp, color = MaterialTheme.colorScheme.onErrorContainer)
-            }
-        }
     }
+
+    if (showCityPicker) {
+        CityPickerDialog(
+            selectedName = settings.mainCityName,
+            onDismiss = { showCityPicker = false },
+            onPick = { city ->
+                onUpdate { it.copy(mainCityName = city.name, timeZoneId = city.timezone) }
+                showCityPicker = false
+            }
+        )
+    }
+}
+
+// Выбор главного города: все города мира с поиском по городу, стране и региону
+@Composable
+internal fun CityPickerDialog(selectedName: String?, onDismiss: () -> Unit, onPick: (CityTime) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val cities = remember(query, selectedName) {
+        val q = query.trim()
+        citiesList
+            .filter { q.isBlank() || it.name.contains(q, true) || it.country.contains(q, true) || it.area.contains(q, true) }
+            .sortedWith(compareBy<CityTime>({ it.name != selectedName }, { it.name }))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Выберите город")) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text(tr("Поиск города...")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    items(cities, key = { it.name }) { city ->
+                        val offset = java.util.TimeZone.getTimeZone(city.timezone).getOffset(System.currentTimeMillis()) / 60000
+                        val offsetText = "UTC%s%02d:%02d".format(if (offset >= 0) "+" else "-", Math.abs(offset) / 60, Math.abs(offset) % 60)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onPick(city) }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr(city.name) + if (city.name == selectedName) " ✓" else "",
+                                    fontSize = 15.sp,
+                                    fontWeight = if (city.name == selectedName) FontWeight.Bold else FontWeight.Normal
+                                )
+                                Text(
+                                    text = "${tr(city.country)} · ${tr(city.area)}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(text = offsetText, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Закрыть")) } }
+    )
 }
 
 @Composable
@@ -366,7 +448,9 @@ private fun DataTab(
     appVersion: String,
     onExport: () -> Unit, onImport: () -> Unit,
     onOpenLicense: () -> Unit, onOpenDeveloperMode: () -> Unit,
-    onDeveloperActivated: () -> Unit, onCountUpdate: (Int) -> Unit
+    onDeveloperActivated: () -> Unit, onCountUpdate: (Int) -> Unit,
+    scrollToAbout: Boolean, onAboutScrolled: () -> Unit,
+    onResetAll: () -> Unit
 ) {
     var clickCount by remember { mutableIntStateOf(0) }
     var lastClickTime by remember { mutableLongStateOf(0L) }
@@ -388,7 +472,26 @@ private fun DataTab(
         }
     }
 
-    SettingsLazyList(scale) {
+    val aboutListState = rememberLazyListState()
+    LaunchedEffect(scrollToAbout) {
+        if (scrollToAbout) {
+            aboutListState.scrollToItem(ABOUT_ITEM_INDEX)
+            onAboutScrolled()
+        }
+    }
+
+    SettingsLazyList(scale, aboutListState) {
+        item { SectionHeader(tr("Сброс настроек"), scale) }
+        item {
+            Button(
+                onClick = onResetAll,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+            ) {
+                Text(text = tr("Сбросить все настройки"), fontSize = (16 * scale).sp, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+
         item { SectionHeader(tr("Резервная копия"), scale) }
         item {
             Text(text = tr("Сохраните настройки в один файл."), fontSize = (12 * scale).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -417,7 +520,7 @@ private fun DataTab(
             TextButton(onClick = onOpenLicense, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Info, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(text = tr("Лицензия (LICENSE)"), fontSize = (15 * scale).sp)
+                Text(text = tr("Лицензия GPLv3 (неофициальный перевод)"), fontSize = (15 * scale).sp)
             }
         }
 
@@ -439,9 +542,12 @@ private fun DataTab(
 
 private data class SettingsTab(val title: String, val icon: ImageVector)
 
+private const val ABOUT_ITEM_INDEX = 4
+
 @Composable
-private fun SettingsLazyList(scale: Float, content: LazyListScope.() -> Unit) {
+private fun SettingsLazyList(scale: Float, listState: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -455,22 +561,35 @@ private fun SectionHeader(title: String, scale: Float) {
 }
 
 @Composable
-private fun RadioRow(selected: Boolean, label: String, scale: Float, preview: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+private fun RadioRow(selected: Boolean, label: String, scale: Float, leading: (@Composable () -> Unit)? = null, preview: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = selected, onClick = onClick)
-        Text(text = label, fontSize = (15 * scale).sp, modifier = Modifier.weight(1f))
+        leading?.invoke()
+        Text(text = label, fontSize = (15 * scale).sp, modifier = Modifier.weight(1f).padding(start = if (leading != null) 8.dp else 0.dp))
         preview?.invoke()
     }
 }
 
+private val sortedThemeStyles = ThemeStyle.entries
+    .filter { it != ThemeStyle.MATERIAL_LIGHT }
+    .sortedWith(compareBy<ThemeStyle>({ it.hue }, { -schemeFor(it).primary.luminance() }))
+
 @Composable
-private fun ThemePreview(style: ThemeStyle) {
-    val scheme = remember(style) { schemeFor(style) }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = 8.dp)) {
-        listOf(scheme.background, scheme.primary, scheme.secondary, scheme.tertiary).forEach { color ->
-            Box(modifier = Modifier.size(18.dp).background(color, CircleShape))
-        }
+private fun HourRow(title: String, hour: Int, scale: Float, onHourChange: (Int) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text = title, fontSize = (15 * scale).sp, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { onHourChange((hour + 23) % 24) }) { Text("−") }
+        Text(text = String.format("%02d:00", hour), fontSize = (15 * scale).sp, modifier = Modifier.padding(horizontal = 8.dp))
+        OutlinedButton(onClick = { onHourChange((hour + 1) % 24) }) { Text("+") }
     }
+}
+
+@Composable
+internal fun ThemePreview(style: ThemeStyle) {
+    val scheme = remember(style) { schemeFor(style) }
+    Box(
+        modifier = Modifier.size(22.dp).background(scheme.primary, CircleShape).border(1.dp, scheme.onBackground.copy(alpha = 0.4f), CircleShape)
+    )
 }
 
 @Composable
@@ -487,7 +606,9 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, scale: 
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, fontSize = (15 * scale).sp)
-            Text(text = subtitle, fontSize = (12 * scale).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (subtitle.isNotBlank()) {
+                Text(text = subtitle, fontSize = (12 * scale).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
@@ -527,6 +648,15 @@ object SettingsSerializer {
         append("devMode=${s.isDeveloperMode};")
         append("customColor=${s.customColor ?: -1};")
         append("mainCity=${s.mainCityName ?: ""};")
+        append("widgetDate=${s.widgetShowDate};")
+        append("widgetBorder=${s.widgetBorderWidth};")
+        append("widgetBorderColor=${s.widgetBorderColor ?: -1};")
+        append("widgetBgColor=${s.widgetBackgroundColor ?: -1};")
+        append("iconBgColor=${s.iconBackgroundColor ?: -1};")
+        append("iconFaceColor=${s.iconFaceColor ?: -1};")
+        append("iconHandColor=${s.iconHandColor ?: -1};")
+        append("iconAccentColor=${s.iconAccentColor ?: -1};")
+        append("iconShapes=${s.iconShapes.joinToString("|") { it.encode() }};")
         append("lang=${s.appLanguage}")
     }
 
@@ -538,6 +668,7 @@ object SettingsSerializer {
         }.toMap()
 
         fun <T : Enum<T>> enumOr(key: String, values: Array<T>, default: T): T = map[key]?.let { name -> values.firstOrNull { it.name == name } } ?: default
+        fun colorOf(key: String): Int? = map[key]?.toIntOrNull()?.takeIf { it != -1 }
 
         return try {
             AppSettings(
@@ -552,6 +683,15 @@ object SettingsSerializer {
                 isDeveloperMode = map["devMode"]?.toBooleanStrictOrNull() ?: false,
                 customColor = map["customColor"]?.toIntOrNull()?.takeIf { it != -1 },
                 mainCityName = map["mainCity"]?.takeIf { it.isNotBlank() },
+                widgetShowDate = map["widgetDate"]?.toBooleanStrictOrNull() ?: AppSettings.DEFAULT.widgetShowDate,
+                widgetBorderWidth = map["widgetBorder"]?.toIntOrNull()?.coerceIn(0, 8) ?: AppSettings.DEFAULT.widgetBorderWidth,
+                widgetBorderColor = colorOf("widgetBorderColor"),
+                widgetBackgroundColor = colorOf("widgetBgColor"),
+                iconBackgroundColor = colorOf("iconBgColor"),
+                iconFaceColor = colorOf("iconFaceColor"),
+                iconHandColor = colorOf("iconHandColor"),
+                iconAccentColor = colorOf("iconAccentColor"),
+                iconShapes = map["iconShapes"]?.split('|')?.mapNotNull { IconShape.decode(it) } ?: emptyList(),
                 appLanguage = map["lang"] ?: "ru"
             ).normalized()
         } catch (_: Exception) { null }

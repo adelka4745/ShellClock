@@ -13,7 +13,7 @@ import java.util.TimeZone
 
 sealed interface AiIntent {
     data class Arithmetic(val expression: String, val value: Double) : AiIntent
-    data class Fact(val answer: String) : AiIntent
+    data class Fact(val answer: String, val fact: AiFact? = null) : AiIntent
     data class Alarm(val request: AlarmRequest) : AiIntent
     data class Timer(val spec: DurationSpec) : AiIntent
     data class Convert(val answer: String) : AiIntent
@@ -23,6 +23,7 @@ sealed interface AiIntent {
     data class Search(val query: String) : AiIntent
     data class DeviceAction(val action: AiDeviceAction) : AiIntent
     data class OpenApp(val query: String, val packageHint: String?) : AiIntent
+    data class City(val city: CityTime) : AiIntent
     data class SmallTalk(val type: AiSmallTalk) : AiIntent
     object Help : AiIntent
 }
@@ -57,6 +58,14 @@ private val ENDINGS = listOf(
 )
 
 private fun stem(word: String): String {
+    if (word.all { it in 'a'..'z' }) {
+        return when {
+            word.length > 4 && word.endsWith("ies") -> word.dropLast(3) + "y"
+            word.length > 4 && (word.endsWith("ses") || word.endsWith("xes") || word.endsWith("zes") || word.endsWith("ches") || word.endsWith("shes")) -> word.dropLast(2)
+            word.length > 3 && word.endsWith("s") && !word.endsWith("ss") && !word.endsWith("us") && !word.endsWith("is") -> word.dropLast(1)
+            else -> word
+        }
+    }
     val longest = ENDINGS
         .filter { word.length > it.length + 2 && word.endsWith(it) }
         .maxOfOrNull { it.length } ?: 0
@@ -81,6 +90,18 @@ fun informativeTokens(tokens: List<String>): Set<String> =
     tokens.filter { it !in STOP_WORDS && it !in ADDRESS_WORDS && it.length > 1 }.toSet()
 
 fun informativeWordCount(text: String): Int = informativeTokens(tokenize(text)).size
+
+private val COLLECT_STOP_WORDS = setOf(
+    "а", "и", "в", "во", "на", "о", "об", "с", "со", "к", "по", "у", "из", "за", "для", "от", "до",
+    "но", "или", "не", "ни", "же", "бы", "ли", "что", "как", "это", "то", "так",
+    "a", "an", "the", "of", "to", "in", "on", "and", "or", "is", "are", "it", "for", "with"
+)
+
+// Уникальные слова в порядке первого появления: нижний регистр, без знаков препинания и стоп-слов
+fun extractWords(text: String): List<String> = text.lowercase()
+    .split(Regex("[^\\p{L}]+"))
+    .filter { it.isNotEmpty() && it !in COLLECT_STOP_WORDS }
+    .distinct()
 
 // --- Данные для запросов ---
 
@@ -501,7 +522,81 @@ fun isFarewell(text: String): Boolean {
     return AI_FAREWELLS.any { norm == it }
 }
 
-val AI_GREETING_REPLY = "Привет! / Hello! / Сәлам! / Hallo! / Bonjour! / Hola! / Ciao! / Merhaba! / 你好! / こんにちは!\nЯ ShellClock AI — многоязычный помощник. Чем могу помочь?"
+val AI_GREETING_REPLY = aiGreetingReply("ru")
+
+// Язык входящего сообщения: от него зависит язык ответа помощника
+fun detectTextLanguage(text: String): String {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return "ru"
+    if (trimmed.any { it in '\u4E00'..'\u9FFF' }) return "zh"
+    if (trimmed.any { it in '\u3040'..'\u30FF' }) return "ja"
+    if (trimmed.any { it in '\uAC00'..'\uD7AF' }) return "ko"
+    if (trimmed.any { it in '\u0400'..'\u04FF' }) {
+        return if (trimmed.any { it.lowercaseChar() in "әөүҗңһ" }) "tt" else "ru"
+    }
+    if (trimmed.none { it.isLetter() }) return "ru"
+    val words = trimmed.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotBlank() }.toSet()
+    val hints = listOf(
+        "en" to setOf("hello", "hi", "hey", "what", "how", "is", "are", "the", "please", "thanks", "thank", "you", "time", "today", "who", "where", "why", "when", "alarm", "timer", "open", "flip", "coin"),
+        "de" to setOf("ich", "du", "der", "die", "das", "und", "ist", "nicht", "wie", "was", "bitte", "danke", "guten", "tag", "uhr", "zeit"),
+        "fr" to setOf("je", "tu", "le", "la", "les", "et", "est", "pas", "comment", "quoi", "merci", "bonjour", "heure", "temps"),
+        "es" to setOf("yo", "el", "la", "los", "y", "es", "no", "como", "que", "gracias", "hola", "hora", "tiempo"),
+        "it" to setOf("io", "il", "la", "gli", "e", "è", "non", "come", "che", "grazie", "ciao", "ora", "tempo"),
+        "pt" to setOf("eu", "o", "a", "os", "e", "é", "não", "como", "que", "obrigado", "olá", "hora", "tempo"),
+        "tr" to setOf("ben", "sen", "bir", "ve", "ne", "nasıl", "neden", "saat", "zaman", "merhaba", "teşekkürler"),
+        "pl" to setOf("ja", "ty", "jest", "nie", "jak", "co", "czas", "godzina", "dziękuję", "cześć")
+    )
+    val best = hints.maxByOrNull { (_, wordsSet) -> words.count { it in wordsSet } }
+    return if (best != null && words.any { it in best.second }) best.first else "en"
+}
+
+fun aiGreetingReply(language: String): String = when (language) {
+    "en" -> "Hello! I'm {ai} — the multilingual ShellClock assistant. How can I help?"
+    "tt" -> "Сәлам! Мин {ai} — ShellClockның күптелле ярдәмчесе. Ничек ярдәм итә алам?"
+    "zh" -> "你好！我是 {ai} — ShellClock 的多语言助手。我能帮你什么？"
+    "de" -> "Hallo! Ich bin {ai} — der mehrsprachige ShellClock-Assistent. Wie kann ich helfen?"
+    "fr" -> "Bonjour ! Je suis {ai}, l'assistant multilingue de ShellClock. Comment puis-je aider ?"
+    "es" -> "¡Hola! Soy {ai}, el asistente multilingüe de ShellClock. ¿En qué puedo ayudar?"
+    "it" -> "Ciao! Sono {ai}, l'assistente multilingue di ShellClock. Come posso aiutare?"
+    "pt" -> "Olá! Eu sou {ai}, o assistente multilíngue do ShellClock. Como posso ajudar?"
+    "ja" -> "こんにちは！{ai} です — ShellClock の多言語アシスタントです。何をお手伝いしましょうか？"
+    "tr" -> "Merhaba! Ben {ai} — ShellClock'un çok dilli asistanı. Nasıl yardımcı olabilirim?"
+    "ko" -> "안녕하세요! 저는 {ai}, ShellClock의 다국어 도우미입니다. 무엇을 도와드릴까요?"
+    "pl" -> "Cześć! Jestem {ai} — wielojęzyczny asystent ShellClock. Jak mogę pomóc?"
+    else -> "Привет! Я {ai} — многоязычный помощник ShellClock. Чем могу помочь?"
+}
+
+fun aiThanksReply(language: String): String = when (language) {
+    "en" -> "You're welcome! Ask me anything else!"
+    "tt" -> "Рәхмәт! Тагын сорагыз!"
+    "zh" -> "不客气！欢迎再问！"
+    "de" -> "Gerne! Fragen Sie jederzeit!"
+    "fr" -> "Je vous en prie ! N'hésitez pas à demander !"
+    "es" -> "¡De nada! ¡Pregunta cuando quieras!"
+    "it" -> "Prego! Chiedi pure!"
+    "pt" -> "De nada! Pergunte quando quiser!"
+    "ja" -> "どういたしまして！また聞いてください！"
+    "tr" -> "Rica ederim! Yine sorabilirsiniz!"
+    "ko" -> "천만에요! 언제든 물어보세요!"
+    "pl" -> "Proszę bardzo! Pytaj dalej!"
+    else -> "Пожалуйста! Обращайтесь ещё!"
+}
+
+fun aiFarewellReply(language: String): String = when (language) {
+    "en" -> "Goodbye! Always at your service!"
+    "tt" -> "Сау булыгыз! Һәрвакыт хезмәтегездә!"
+    "zh" -> "再见！随时为您服务！"
+    "de" -> "Auf Wiedersehen! Jederzeit zu Diensten!"
+    "fr" -> "Au revoir ! Toujours à votre service !"
+    "es" -> "¡Adiós! ¡Siempre a tu servicio!"
+    "it" -> "Arrivederci! Sempre al tuo servizio!"
+    "pt" -> "Até logo! Sempre à sua disposição!"
+    "ja" -> "さようなら！いつでもお役に立ちます！"
+    "tr" -> "Hoşça kalın! Her zaman hizmetinizdeyim!"
+    "ko" -> "안녕히 가세요! 언제든 도와드리겠습니다!"
+    "pl" -> "Do widzenia! Zawsze do usług!"
+    else -> "До свидания! Всегда к вашим услугам!"
+}
 
 private val TAB_WORDS = listOf(
     Screen.Clock to listOf("часы", "главный экран", "сәгать", "clock", "home"),
@@ -565,6 +660,15 @@ fun describeNow(timeZone: TimeZone, now: Date = Date()): String {
 
 fun describeDate(timeZone: TimeZone, now: Date = Date()): String =
     "Сегодня ${formatUserTime(timeZone, "d MMMM yyyy, EEEE", now)}"
+
+fun describeCity(city: CityTime, now: Date = Date()): String {
+    val timeZone = TimeZone.getTimeZone(city.timezone)
+    val offsetMinutes = timeZone.getOffset(now.time) / 60000
+    val sign = if (offsetMinutes >= 0) "+" else "-"
+    val offset = "UTC%s%02d:%02d".format(sign, Math.abs(offsetMinutes) / 60, Math.abs(offsetMinutes) % 60)
+    val clock = formatUserTime(timeZone, "HH:mm", now)
+    return "Сейчас в ${city.name} (${city.country}, ${city.area}): $clock\nЧасовой пояс: ${city.timezone} ($offset)"
+}
 
 // --- Курс валют ---
 
